@@ -10,14 +10,6 @@
 MDspVolumeDetail::MDspVolumeDetail(const ComponentsHub& comp_hub):
     MDspMenuBase::MDspMenuBase(comp_hub)
 {
-    cmd_fn_actions =
-        [this]() -> void
-        {
-            opt_actions();
-        };
-    cmd_actions = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("A", 1, 15, 1, 20, cmd_fn_actions)
-    );
 }
 
 MDspVolumeDetail::~MDspVolumeDetail() noexcept
@@ -168,38 +160,6 @@ void MDspVolumeDetail::display_content()
             {
                 dsp_comp_hub.dsp_io->write_text("Volume not present");
             }
-
-            current_line += 2;
-
-            dsp_comp_hub.dsp_io->cursor_xy(1, current_line);
-            if (dsp_comp_hub.enable_drbd_actions)
-            {
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-                dsp_comp_hub.dsp_io->write_text(" A ");
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-                dsp_comp_hub.dsp_io->write_text(" Actions");
-            }
-            else
-            {
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
-                dsp_comp_hub.dsp_io->write_text("[Actions disabled]");
-            }
-
-            if (current_line != saved_options_line)
-            {
-                clear_options();
-                options_configured = false;
-            }
-
-            if (!options_configured)
-            {
-                cmd_actions->clickable_area.row = current_line;
-
-                add_option_clickable(*cmd_actions);
-
-                saved_options_line = current_line;
-                options_configured = true;
-            }
         }
         else
         {
@@ -215,6 +175,21 @@ void MDspVolumeDetail::display_content()
 uint64_t MDspVolumeDetail::get_update_mask() noexcept
 {
     return update_event::UPDATE_FLAG_DRBD;
+}
+
+void MDspVolumeDetail::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> extra_entries;
+    if (dsp_comp_hub.enable_drbd_actions)
+    {
+        DrbdResource* const rsc = dsp_comp_hub.get_monitor_resource();
+        const uint16_t vlm_nr = dsp_comp_hub.dsp_shared->monitor_vlm;
+        if (rsc != nullptr && vlm_nr != DisplayConsts::VLM_NONE && rsc->get_volume(vlm_nr) != nullptr)
+        {
+            extra_entries.push_back({" A ", " Actions ", static_cast<uint32_t> ('A')});
+        }
+    }
+    display_std_hotkeys(extra_entries);
 }
 
 bool MDspVolumeDetail::key_pressed(const uint32_t key)
@@ -252,8 +227,6 @@ void MDspVolumeDetail::display_activated()
 void MDspVolumeDetail::display_deactivated()
 {
     MDspBase::display_deactivated();
-    clear_options();
-    options_configured = false;
 }
 
 void MDspVolumeDetail::opt_actions()

@@ -11,6 +11,7 @@ class MDspConnectionDetail : public MDspMenuBase
     virtual ~MDspConnectionDetail() noexcept;
 
     virtual void display_content() override;
+    virtual void display_hotkeys() override;
     virtual uint64_t get_update_mask() noexcept override;
     virtual bool key_pressed(const uint32_t key) override;
 
@@ -20,16 +21,6 @@ class MDspConnectionDetail : public MDspMenuBase
     virtual void display_deactivated() override;
 
   private:
-    bool    options_configured  {false};
-
-    uint32_t saved_options_line {0};
-
-    std::function<void()>   cmd_fn_actions;
-    std::function<void()>   cmd_fn_peer_vlm;
-
-    std::unique_ptr<ClickableCommand>   cmd_actions;
-    std::unique_ptr<ClickableCommand>   cmd_peer_vlm;
-
     void opt_actions();
     void opt_peer_vlm();
 };

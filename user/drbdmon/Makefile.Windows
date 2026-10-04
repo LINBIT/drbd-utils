@@ -30,7 +30,7 @@ OBJS = \
 	Args.obj ConfigOption.obj CharacterTable.obj ColorTable.obj MouseEvent.obj \
 	DisplayConsts.obj GlobalCommandConsts.obj ComponentsHub.obj AnsiControl.obj \
 	DisplayController.obj DisplayIo.obj ScreenBuffer.obj DisplayStyleCollection.obj \
-	DisplayCommonImpl.obj SharedData.obj \
+	DisplayCommonImpl.obj SharedData.obj CommandArguments.obj \
 	ClickableCommand.obj GlobalCommandsImpl.obj DrbdCommandsImpl.obj \
 	EscSeqCodes.obj KeyCodes.obj InputCharCodes.obj \
 	MDspMainMenu.obj MDspResources.obj MDspVolumes.obj MDspConnections.obj \

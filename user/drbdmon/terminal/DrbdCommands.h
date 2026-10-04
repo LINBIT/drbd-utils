@@ -4,6 +4,8 @@
 #include <default_types.h>
 #include <StringTokenizer.h>
 #include <string>
+#include <vector>
+#include <terminal/CommandInfo.h>
 #include <objects/DrbdResource.h>
 #include <objects/DrbdVolume.h>
 #include <objects/DrbdConnection.h>
@@ -23,7 +25,8 @@ class DrbdCommands
                                                         const uint16_t peer_vlm_nr);
 
     virtual bool execute_command(const std::string& command, StringTokenizer& tokenizer) = 0;
-    virtual bool complete_command(const std::string& prefix, std::string& completion) = 0;
+    // Appends the commands that start with the specified upper-case prefix, in alphabetical order
+    virtual void get_matching_commands(const std::string& prefix, std::vector<const CommandInfo*>& matches) = 0;
 
     virtual void exec_start(const std::string& rsc_name) = 0;
     virtual void exec_stop(const std::string& rsc_name) = 0;

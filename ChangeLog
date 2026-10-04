@@ -114,6 +114,7 @@ Unreleased
    detected when attaching to a connected device
  * spec: enable SELinux on SLES 16+; require bash-completion only
    conditionally; no rich pacemaker dependency on SLES 12
+ * drbdmon: Add command completion and a dynamic clickable hotkey bar
 
 9.35.0
 -----------

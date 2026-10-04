@@ -17,7 +17,10 @@ class GlobalCommandsImpl : public GlobalCommands, public CommandsBase<GlobalComm
     virtual ~GlobalCommandsImpl() noexcept;
 
     virtual bool execute_command(const std::string& command, StringTokenizer& tokenizer) override;
-    virtual bool complete_command(const std::string& prefix, std::string& completion) override;
+    virtual void get_matching_commands(
+        const std::string&              prefix,
+        std::vector<const CommandInfo*>& matches
+    ) override;
 
   private:
     ComponentsHub& dsp_comp_hub;

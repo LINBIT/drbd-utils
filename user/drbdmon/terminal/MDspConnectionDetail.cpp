@@ -9,22 +9,6 @@
 MDspConnectionDetail::MDspConnectionDetail(const ComponentsHub& comp_hub):
     MDspMenuBase::MDspMenuBase(comp_hub)
 {
-    cmd_fn_actions =
-        [this]() -> void
-        {
-            opt_actions();
-        };
-    cmd_fn_peer_vlm =
-        [this]() -> void
-        {
-            opt_peer_vlm();
-        };
-    cmd_actions = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("A", 1, 15, 1, 20, cmd_fn_actions)
-    );
-    cmd_peer_vlm = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("V", 1, 15, 21, 40, cmd_fn_peer_vlm)
-    );
 }
 
 MDspConnectionDetail::~MDspConnectionDetail() noexcept
@@ -143,46 +127,6 @@ void MDspConnectionDetail::display_content()
             {
                 dsp_comp_hub.dsp_io->write_text("Connection not present");
             }
-
-            current_line += 2;
-
-            dsp_comp_hub.dsp_io->cursor_xy(1, current_line);
-            if (dsp_comp_hub.enable_drbd_actions)
-            {
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-                dsp_comp_hub.dsp_io->write_text(" A ");
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-                dsp_comp_hub.dsp_io->write_text(" Actions");
-            }
-            else
-            {
-                dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
-                dsp_comp_hub.dsp_io->write_text("[Actions disabled]");
-            }
-
-            dsp_comp_hub.dsp_io->cursor_xy(21, current_line);
-            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-            dsp_comp_hub.dsp_io->write_text(" V ");
-            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-            dsp_comp_hub.dsp_io->write_text(" Peer volumes");
-
-            if (current_line != saved_options_line)
-            {
-                clear_options();
-                options_configured = false;
-            }
-
-            if (!options_configured)
-            {
-                cmd_actions->clickable_area.row = current_line;
-                cmd_peer_vlm->clickable_area.row = current_line;
-
-                add_option_clickable(*cmd_actions);
-                add_option_clickable(*cmd_peer_vlm);
-
-                saved_options_line = current_line;
-                options_configured = true;
-            }
         }
         else
         {
@@ -199,6 +143,17 @@ void MDspConnectionDetail::display_content()
 uint64_t MDspConnectionDetail::get_update_mask() noexcept
 {
     return update_event::UPDATE_FLAG_DRBD;
+}
+
+void MDspConnectionDetail::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> extra_entries;
+    extra_entries.push_back({" V ", " Peer volumes ", static_cast<uint32_t> ('V')});
+    if (dsp_comp_hub.enable_drbd_actions && dsp_comp_hub.get_monitor_connection() != nullptr)
+    {
+        extra_entries.push_back({" A ", " Actions ", static_cast<uint32_t> ('A')});
+    }
+    display_std_hotkeys(extra_entries);
 }
 
 bool MDspConnectionDetail::key_pressed(const uint32_t key)
@@ -242,8 +197,6 @@ void MDspConnectionDetail::display_activated()
 void MDspConnectionDetail::display_deactivated()
 {
     MDspBase::display_deactivated();
-    clear_options();
-    options_configured = false;
 }
 
 void MDspConnectionDetail::opt_actions()

@@ -63,6 +63,16 @@ void MDspPeerVolumes::display_list()
     }
 }
 
+void MDspPeerVolumes::display_hotkeys()
+{
+    const std::vector<DisplayCommon::hotkey_entry> nav_entries =
+    {
+        {" R ", " Resources ", static_cast<uint32_t> ('R')},
+        {" C ", " Connections ", static_cast<uint32_t> ('C')}
+    };
+    display_object_list_hotkeys(nav_entries);
+}
+
 bool MDspPeerVolumes::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspStdListBase::key_pressed(key);

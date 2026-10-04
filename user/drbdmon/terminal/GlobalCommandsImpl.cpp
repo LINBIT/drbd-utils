@@ -16,23 +16,91 @@
 GlobalCommandsImpl::GlobalCommandsImpl(ComponentsHub& comp_hub, Configuration& config_ref):
     dsp_comp_hub(comp_hub),
     config(&config_ref),
-    entry_exit(&cmd_names::KEY_CMD_EXIT, &GlobalCommandsImpl::cmd_exit),
-    entry_display(&cmd_names::KEY_CMD_DISPLAY, &GlobalCommandsImpl::cmd_display),
-    entry_page(&cmd_names::KEY_CMD_PAGE, &GlobalCommandsImpl::local_command),
-    entry_refresh(&cmd_names::KEY_CMD_REFRESH, &GlobalCommandsImpl::cmd_refresh),
-    entry_colors(&cmd_names::KEY_CMD_COLORS, &GlobalCommandsImpl::cmd_colors),
-    entry_charset(&cmd_names::KEY_CMD_CHARSET, &GlobalCommandsImpl::cmd_charset),
-    entry_select(&cmd_names::KEY_CMD_SELECT, &GlobalCommandsImpl::local_command),
-    entry_deselect(&cmd_names::KEY_CMD_DESELECT, &GlobalCommandsImpl::local_command),
-    entry_select_all(&cmd_names::KEY_CMD_SELECT_ALL, &GlobalCommandsImpl::cmd_select_all),
-    entry_deselect_all(&cmd_names::KEY_CMD_DESELECT_ALL, &GlobalCommandsImpl::cmd_deselect_all),
-    entry_clear_selection(&cmd_names::KEY_CMD_CLEAR_SELECTION, &GlobalCommandsImpl::cmd_deselect_all),
-    entry_cursor(&cmd_names::KEY_CMD_CURSOR, &GlobalCommandsImpl::local_command),
-    entry_resource(&cmd_names::KEY_CMD_RESOURCE, &GlobalCommandsImpl::cmd_resource),
-    entry_connection(&cmd_names::KEY_CMD_CONNECTION, &GlobalCommandsImpl::cmd_connection),
-    entry_volume(&cmd_names::KEY_CMD_VOLUME, &GlobalCommandsImpl::cmd_volume),
-    entry_minor_nr(&cmd_names::KEY_CMD_MINOR_NR, &GlobalCommandsImpl::cmd_minor_nr),
-    entry_close(&cmd_names::KEY_CMD_CLOSE, &GlobalCommandsImpl::cmd_close)
+    entry_exit(
+        &cmd_names::KEY_CMD_EXIT, "",
+        "Exit DRBDmon",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_exit),
+    entry_display(
+        &cmd_names::KEY_CMD_DISPLAY, "<display-id>",
+        "Switch to the display with this identifier",
+        CommandInfo::argument_type::DISPLAY,
+        &GlobalCommandsImpl::cmd_display),
+    entry_page(
+        &cmd_names::KEY_CMD_PAGE, "<number> | last",
+        "Switch to the specified page",
+        CommandInfo::argument_type::PAGE,
+        &GlobalCommandsImpl::local_command),
+    entry_refresh(
+        &cmd_names::KEY_CMD_REFRESH, "",
+        "Clear and redraw the display",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_refresh),
+    entry_colors(
+        &cmd_names::KEY_CMD_COLORS, "<color-scheme>",
+        "Set the color scheme",
+        CommandInfo::argument_type::COLOR_SCHEME,
+        &GlobalCommandsImpl::cmd_colors),
+    entry_charset(
+        &cmd_names::KEY_CMD_CHARSET, "<charset>",
+        "Set the character set",
+        CommandInfo::argument_type::CHARACTER_SET,
+        &GlobalCommandsImpl::cmd_charset),
+    entry_select(
+        &cmd_names::KEY_CMD_SELECT, "<pattern>",
+        "Select the matching list items",
+        CommandInfo::argument_type::LIST_ITEM,
+        &GlobalCommandsImpl::local_command),
+    entry_deselect(
+        &cmd_names::KEY_CMD_DESELECT, "<pattern>",
+        "Deselect the matching list items",
+        CommandInfo::argument_type::LIST_ITEM,
+        &GlobalCommandsImpl::local_command),
+    entry_select_all(
+        &cmd_names::KEY_CMD_SELECT_ALL, "",
+        "Select all items of the list",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_select_all),
+    entry_deselect_all(
+        &cmd_names::KEY_CMD_DESELECT_ALL, "",
+        "Deselect all items of the list",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_deselect_all),
+    entry_clear_selection(
+        &cmd_names::KEY_CMD_CLEAR_SELECTION, "",
+        "Same as deselect-all",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_deselect_all),
+    entry_cursor(
+        &cmd_names::KEY_CMD_CURSOR, "<pattern>",
+        "Put the cursor on the first matching item",
+        CommandInfo::argument_type::LIST_ITEM,
+        &GlobalCommandsImpl::local_command),
+    entry_resource(
+        &cmd_names::KEY_CMD_RESOURCE, "<resource-name>",
+        "Show or put the cursor on a resource",
+        CommandInfo::argument_type::RESOURCE,
+        &GlobalCommandsImpl::cmd_resource),
+    entry_connection(
+        &cmd_names::KEY_CMD_CONNECTION, "<connection-name>",
+        "Show or put the cursor on a connection",
+        CommandInfo::argument_type::CONNECTION,
+        &GlobalCommandsImpl::cmd_connection),
+    entry_volume(
+        &cmd_names::KEY_CMD_VOLUME, "<volume-number>",
+        "Show or put the cursor on a volume",
+        CommandInfo::argument_type::VOLUME,
+        &GlobalCommandsImpl::cmd_volume),
+    entry_minor_nr(
+        &cmd_names::KEY_CMD_MINOR_NR, "<minor-number>",
+        "Show the volume with this minor number",
+        CommandInfo::argument_type::MINOR_NR,
+        &GlobalCommandsImpl::cmd_minor_nr),
+    entry_close(
+        &cmd_names::KEY_CMD_CLOSE, "",
+        "Close the current display",
+        CommandInfo::argument_type::NONE,
+        &GlobalCommandsImpl::cmd_close)
 {
     add_command(entry_exit);
     add_command(entry_display);
@@ -69,9 +137,12 @@ bool GlobalCommandsImpl::execute_command(const std::string& command, StringToken
     return processed;
 }
 
-bool GlobalCommandsImpl::complete_command(const std::string& prefix, std::string& completion)
+void GlobalCommandsImpl::get_matching_commands(
+    const std::string&              prefix,
+    std::vector<const CommandInfo*>& matches
+)
 {
-    return CommandsBase<GlobalCommandsImpl>::complete_command(prefix, completion);
+    CommandsBase<GlobalCommandsImpl>::get_matching_commands(prefix, matches);
 }
 
 bool GlobalCommandsImpl::cmd_exit(const std::string& command, StringTokenizer& tokenizer)

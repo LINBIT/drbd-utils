@@ -34,26 +34,106 @@ const size_t        DrbdCommandsImpl::STRING_PREALLOC_LENGTH    = 450;
 
 DrbdCommandsImpl::DrbdCommandsImpl(const ComponentsHub& comp_hub):
     dsp_comp_hub(comp_hub),
-    entry_start(&DrbdCommandsImpl::KEY_CMD_START, &DrbdCommandsImpl::cmd_start),
-    entry_stop(&DrbdCommandsImpl::KEY_CMD_STOP, &DrbdCommandsImpl::cmd_stop),
-    entry_up(&DrbdCommandsImpl::KEY_CMD_UP, &DrbdCommandsImpl::cmd_start),
-    entry_down(&DrbdCommandsImpl::KEY_CMD_DOWN, &DrbdCommandsImpl::cmd_stop),
-    entry_adjust(&DrbdCommandsImpl::KEY_CMD_ADJUST, &DrbdCommandsImpl::cmd_adjust),
-    entry_primary(&DrbdCommandsImpl::KEY_CMD_PRIMARY, &DrbdCommandsImpl::cmd_primary),
-    entry_force_primary(&DrbdCommandsImpl::KEY_CMD_FORCE_PRIMARY, &DrbdCommandsImpl::cmd_force_primary),
-    entry_secondary(&DrbdCommandsImpl::KEY_CMD_SECONDARY, &DrbdCommandsImpl::cmd_secondary),
-    entry_force_secondary(&DrbdCommandsImpl::KEY_CMD_FORCE_SECONDARY, &DrbdCommandsImpl::cmd_force_secondary),
-    entry_connect(&DrbdCommandsImpl::KEY_CMD_CONNECT, &DrbdCommandsImpl::cmd_connect),
-    entry_disconnect(&DrbdCommandsImpl::KEY_CMD_DISCONNECT, &DrbdCommandsImpl::cmd_disconnect),
-    entry_force_disconnect(&DrbdCommandsImpl::KEY_CMD_FORCE_DISCONNECT, &DrbdCommandsImpl::cmd_force_disconnect),
-    entry_attach(&DrbdCommandsImpl::KEY_CMD_ATTACH, &DrbdCommandsImpl::cmd_attach),
-    entry_detach(&DrbdCommandsImpl::KEY_CMD_DETACH, &DrbdCommandsImpl::cmd_detach),
-    entry_discard_connect(&DrbdCommandsImpl::KEY_CMD_DISCARD_CONNECT, &DrbdCommandsImpl::cmd_discard_connect),
-    entry_verify(&DrbdCommandsImpl::KEY_CMD_VERIFY, &DrbdCommandsImpl::cmd_verify),
-    entry_invalidate(&DrbdCommandsImpl::KEY_CMD_INVALIDATE, &DrbdCommandsImpl::cmd_invalidate),
-    entry_invalidate_remote(&DrbdCommandsImpl::KEY_CMD_INVALIDATE_REMOTE, &DrbdCommandsImpl::cmd_invalidate_remote),
-    entry_pause_sync(&DrbdCommandsImpl::KEY_CMD_PAUSE_SYNC, &DrbdCommandsImpl::cmd_pause_sync),
-    entry_resume_sync(&DrbdCommandsImpl::KEY_CMD_RESUME_SYNC, &DrbdCommandsImpl::cmd_resume_sync)
+    entry_start(
+        &DrbdCommandsImpl::KEY_CMD_START, "[<resource>]",
+        "Start the resource",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_start),
+    entry_stop(
+        &DrbdCommandsImpl::KEY_CMD_STOP, "[<resource>]",
+        "Stop the resource",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_stop),
+    entry_up(
+        &DrbdCommandsImpl::KEY_CMD_UP, "[<resource>]",
+        "Same as start",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_start),
+    entry_down(
+        &DrbdCommandsImpl::KEY_CMD_DOWN, "[<resource>]",
+        "Same as stop",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_stop),
+    entry_adjust(
+        &DrbdCommandsImpl::KEY_CMD_ADJUST, "[<resource>]",
+        "Adjust the resource to its configuration",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_adjust),
+    entry_primary(
+        &DrbdCommandsImpl::KEY_CMD_PRIMARY, "[<resource>]",
+        "Promote the resource to Primary",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_primary),
+    entry_force_primary(
+        &DrbdCommandsImpl::KEY_CMD_FORCE_PRIMARY, "[<resource>]",
+        "Promote even if the data is not UpToDate",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_force_primary),
+    entry_secondary(
+        &DrbdCommandsImpl::KEY_CMD_SECONDARY, "[<resource>]",
+        "Demote the resource to Secondary",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_secondary),
+    entry_force_secondary(
+        &DrbdCommandsImpl::KEY_CMD_FORCE_SECONDARY, "[<resource>]",
+        "Force demotion to Secondary",
+        CommandInfo::argument_type::DRBD_RESOURCE,
+        &DrbdCommandsImpl::cmd_force_secondary),
+    entry_connect(
+        &DrbdCommandsImpl::KEY_CMD_CONNECT, "[<resource>[:<connection>]]",
+        "Connect the connection",
+        CommandInfo::argument_type::DRBD_CONNECTION,
+        &DrbdCommandsImpl::cmd_connect),
+    entry_disconnect(
+        &DrbdCommandsImpl::KEY_CMD_DISCONNECT, "[<resource>[:<connection>]]",
+        "Disconnect the connection",
+        CommandInfo::argument_type::DRBD_CONNECTION,
+        &DrbdCommandsImpl::cmd_disconnect),
+    entry_force_disconnect(
+        &DrbdCommandsImpl::KEY_CMD_FORCE_DISCONNECT, "[<resource>[:<connection>]]",
+        "Force disconnection of the connection",
+        CommandInfo::argument_type::DRBD_CONNECTION,
+        &DrbdCommandsImpl::cmd_force_disconnect),
+    entry_attach(
+        &DrbdCommandsImpl::KEY_CMD_ATTACH, "[<resource>/<volume>]",
+        "Attach the backing storage of the volume",
+        CommandInfo::argument_type::DRBD_VOLUME,
+        &DrbdCommandsImpl::cmd_attach),
+    entry_detach(
+        &DrbdCommandsImpl::KEY_CMD_DETACH, "[<resource>/<volume>]",
+        "Detach the backing storage of the volume",
+        CommandInfo::argument_type::DRBD_VOLUME,
+        &DrbdCommandsImpl::cmd_detach),
+    entry_discard_connect(
+        &DrbdCommandsImpl::KEY_CMD_DISCARD_CONNECT, "[<resource>[:<connection>]]",
+        "Connect, discard local changes (split-brain)",
+        CommandInfo::argument_type::DRBD_CONNECTION,
+        &DrbdCommandsImpl::cmd_discard_connect),
+    entry_verify(
+        &DrbdCommandsImpl::KEY_CMD_VERIFY, "[<resource>:<connection>/<volume>]",
+        "Verify the volume's data against the peer",
+        CommandInfo::argument_type::DRBD_PEER_VOLUME,
+        &DrbdCommandsImpl::cmd_verify),
+    entry_invalidate(
+        &DrbdCommandsImpl::KEY_CMD_INVALIDATE, "[<resource>/<volume>]",
+        "Invalidate local data, resync from a peer",
+        CommandInfo::argument_type::DRBD_VOLUME,
+        &DrbdCommandsImpl::cmd_invalidate),
+    entry_invalidate_remote(
+        &DrbdCommandsImpl::KEY_CMD_INVALIDATE_REMOTE, "[<resource>:<connection>/<volume>]",
+        "Invalidate peer data, resync from here",
+        CommandInfo::argument_type::DRBD_PEER_VOLUME,
+        &DrbdCommandsImpl::cmd_invalidate_remote),
+    entry_pause_sync(
+        &DrbdCommandsImpl::KEY_CMD_PAUSE_SYNC, "[<resource>:<connection>/<volume>]",
+        "Pause the resync of the peer volume",
+        CommandInfo::argument_type::DRBD_PEER_VOLUME,
+        &DrbdCommandsImpl::cmd_pause_sync),
+    entry_resume_sync(
+        &DrbdCommandsImpl::KEY_CMD_RESUME_SYNC, "[<resource>:<connection>/<volume>]",
+        "Resume the resync of the peer volume",
+        CommandInfo::argument_type::DRBD_PEER_VOLUME,
+        &DrbdCommandsImpl::cmd_resume_sync)
 {
     add_command(entry_start);
     add_command(entry_stop);
@@ -129,9 +209,12 @@ bool DrbdCommandsImpl::execute_command(const std::string& command, StringTokeniz
     return processed;
 }
 
-bool DrbdCommandsImpl::complete_command(const std::string& prefix, std::string& completion)
+void DrbdCommandsImpl::get_matching_commands(
+    const std::string&              prefix,
+    std::vector<const CommandInfo*>& matches
+)
 {
-    return CommandsBase<DrbdCommandsImpl>::complete_command(prefix, completion);
+    CommandsBase<DrbdCommandsImpl>::get_matching_commands(prefix, matches);
 }
 
 bool DrbdCommandsImpl::exec_for_resources(

@@ -64,6 +64,23 @@ void MDspResources::display_list()
     }
 }
 
+void MDspResources::display_hotkeys()
+{
+    if (is_cursor_nav())
+    {
+        const std::vector<DisplayCommon::hotkey_entry> nav_entries =
+        {
+            {" V ", " Volumes ", static_cast<uint32_t> ('V')},
+            {" C ", " Connections ", static_cast<uint32_t> ('C')}
+        };
+        display_object_list_hotkeys(nav_entries);
+    }
+    else
+    {
+        display_object_list_hotkeys({});
+    }
+}
+
 void MDspResources::display_rsc_header()
 {
     uint32_t current_line = RSC_HEADER_Y;

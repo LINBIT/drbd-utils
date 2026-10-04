@@ -185,6 +185,34 @@ void MDspTaskQueue::display_list()
     clear_task_data();
 }
 
+void MDspTaskQueue::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> item_entries;
+    if (is_cursor_nav() || is_selecting())
+    {
+        switch (task_queue)
+        {
+            case DisplayConsts::task_queue_type::ACTIVE_QUEUE:
+                item_entries.push_back({" DEL ", " Terminate ", KeyCodes::DELETE});
+                break;
+            case DisplayConsts::task_queue_type::PENDING_QUEUE:
+                item_entries.push_back({" S ", " Suspend ", static_cast<uint32_t> ('S')});
+                item_entries.push_back({" DEL ", " Delete ", KeyCodes::DELETE});
+                break;
+            case DisplayConsts::task_queue_type::SUSPENDED_QUEUE:
+                item_entries.push_back({" P ", " Resume ", static_cast<uint32_t> ('P')});
+                item_entries.push_back({" DEL ", " Delete ", KeyCodes::DELETE});
+                break;
+            case DisplayConsts::task_queue_type::FINISHED_QUEUE:
+                // fall-through
+            default:
+                item_entries.push_back({" DEL ", " Delete ", KeyCodes::DELETE});
+                break;
+        }
+    }
+    display_list_hotkeys(item_entries);
+}
+
 bool MDspTaskQueue::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspStdListBase::key_pressed(key);

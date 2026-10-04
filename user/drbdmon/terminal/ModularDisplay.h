@@ -49,6 +49,12 @@ class ModularDisplay
 
     // Returns the display update mask describing the events that will cause this display to be updated
     virtual uint64_t get_update_mask() noexcept = 0;
+
+    // Returns true while a command is entered on the command line
+    virtual bool is_command_line_active() const noexcept
+    {
+        return false;
+    }
 };
 
 #endif /* MODULARDISPLAY_H */

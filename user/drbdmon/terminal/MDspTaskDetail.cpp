@@ -333,6 +333,30 @@ uint64_t MDspTaskDetail::get_update_mask() noexcept
     return update_event::UPDATE_FLAG_TASK_QUEUE;
 }
 
+void MDspTaskDetail::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> extra_entries;
+    const uint64_t task_id = dsp_comp_hub.dsp_shared->task_id;
+    if (task_id != SubProcessQueue::TASKQ_NONE)
+    {
+        if (is_task_state(task_id, SubProcessQueue::entry_state_type::ACTIVE))
+        {
+            extra_entries.push_back({" DEL ", " Terminate ", KeyCodes::DELETE});
+        }
+        else
+        if (is_task_state(task_id, SubProcessQueue::entry_state_type::READY))
+        {
+            extra_entries.push_back({" S ", " Suspend ", static_cast<uint32_t> ('S')});
+        }
+        else
+        if (is_task_state(task_id, SubProcessQueue::entry_state_type::WAITING))
+        {
+            extra_entries.push_back({" P ", " Resume ", static_cast<uint32_t> ('P')});
+        }
+    }
+    display_std_hotkeys(extra_entries);
+}
+
 bool MDspTaskDetail::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspBase::key_pressed(key);

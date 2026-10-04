@@ -21,6 +21,7 @@ class MDspResources : public MDspStdListBase
     virtual ~MDspResources() noexcept;
 
     virtual void display_list() override;
+    virtual void display_hotkeys() override;
     virtual bool key_pressed(const uint32_t key) override;
     virtual bool mouse_action(MouseEvent& mouse) override;
 

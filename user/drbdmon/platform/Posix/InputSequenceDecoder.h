@@ -38,6 +38,9 @@ class InputSequenceDecoder
         COORD_ROW       = 2
     };
 
+    // Bits of the button code of a mouse report that report the shift, meta and control modifier keys
+    static const uint8_t MOUSE_MODIFIER_BITS {0x1C};
+
     engine_state        state;
     engine_mouse_state  mouse_state;
     uint32_t            saved_key_code  {0};

@@ -7,20 +7,6 @@
 MDspOverview::MDspOverview(const ComponentsHub& comp_hub):
     MDspMenuBase::MDspMenuBase(comp_hub)
 {
-    cmd_fn_refresh_analysis =
-        [this]() -> void
-        {
-            analyze_drbd_state();
-            dsp_comp_hub.dsp_selector->refresh_display();
-        };
-
-    cmd_refresh_analysis = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("R", 1, 1, 1, 20, cmd_fn_refresh_analysis)
-    );
-    // No add_option for this command; it's handled in key_pressed and mouse_action to be
-    // active on all pages and in display_content to be repositioned above the command line
-    // on terminal size changes
-
     fn_dsp_vlm_disk =
         [this](const DrbdVolume::disk_state state, const uint32_t counter, uint16_t& dsp_line) -> void
         {
@@ -256,9 +242,6 @@ void MDspOverview::display_content()
         analyze_drbd_state();
     }
 
-    cmd_refresh_analysis->clickable_area.page = get_page_nr();
-    cmd_refresh_analysis->clickable_area.row = dsp_comp_hub.term_rows - DisplayConsts::CMD_LINE_Y - 1;
-
     const uint32_t MAX_STATE_LINE = 16;
 
     const uint32_t page_nr = get_page_nr();
@@ -426,12 +409,16 @@ void MDspOverview::display_content()
         dsp_write_counter(statistics.con_count);
     }
 
-    dsp_comp_hub.dsp_io->cursor_xy(1, dsp_comp_hub.term_rows - DisplayConsts::CMD_LINE_Y - 1);
-    dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-    dsp_comp_hub.dsp_io->write_text(" R ");
-    dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-    dsp_comp_hub.dsp_io->write_text(" Refresh analysis");
     dsp_comp_hub.dsp_common->application_idle();
+}
+
+void MDspOverview::display_hotkeys()
+{
+    const std::vector<DisplayCommon::hotkey_entry> extra_entries =
+    {
+        {" R ", " Refresh analysis ", static_cast<uint32_t> ('R')}
+    };
+    display_std_hotkeys(extra_entries);
 }
 
 void MDspOverview::analyze_drbd_state()
@@ -660,28 +647,8 @@ bool MDspOverview::key_pressed(const uint32_t key)
         else
         if (key == static_cast<uint32_t> ('r') || key == static_cast<uint32_t> ('R'))
         {
-            if (cmd_refresh_analysis->handler_func != nullptr)
-            {
-                (*(cmd_refresh_analysis->handler_func))();
-            }
-            intercepted = true;
-        }
-    }
-    return intercepted;
-}
-
-bool MDspOverview::mouse_action(MouseEvent& mouse)
-{
-    bool intercepted = MDspBase::mouse_action(mouse);
-    if (!intercepted)
-    {
-        const uint32_t page_nr = get_page_nr();
-        if (cmd_refresh_analysis->clickable_area.is_click_in_area(page_nr, mouse.coord_row, mouse.coord_column))
-        {
-            if (cmd_refresh_analysis->handler_func != nullptr)
-            {
-                (*(cmd_refresh_analysis->handler_func))();
-            }
+            analyze_drbd_state();
+            dsp_comp_hub.dsp_selector->refresh_display();
             intercepted = true;
         }
     }

@@ -9,30 +9,6 @@
 MDspResourceDetail::MDspResourceDetail(const ComponentsHub& comp_hub):
     MDspMenuBase::MDspMenuBase(comp_hub)
 {
-    cmd_fn_actions =
-        [this]() -> void
-        {
-            opt_actions();
-        };
-    cmd_fn_connections =
-        [this]() -> void
-        {
-            opt_connections_list();
-        };
-    cmd_fn_volumes =
-        [this]() -> void
-        {
-            opt_volumes_list();
-        };
-    cmd_actions = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("A", 1, 15, 1, 20, cmd_fn_actions)
-    );
-    cmd_connections = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("C", 1, 15, 21, 40, cmd_fn_connections)
-    );
-    cmd_volumes = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("V", 1, 15, 41, 60, cmd_fn_volumes)
-    );
 }
 
 MDspResourceDetail::~MDspResourceDetail() noexcept
@@ -239,55 +215,6 @@ void MDspResourceDetail::display_content()
         {
             dsp_comp_hub.dsp_io->write_text("Not active");
         }
-
-        current_line += 2;
-
-        dsp_comp_hub.dsp_io->cursor_xy(1, current_line);
-
-        if (dsp_comp_hub.enable_drbd_actions)
-        {
-            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-            dsp_comp_hub.dsp_io->write_text(" A ");
-            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-            dsp_comp_hub.dsp_io->write_text(" Actions");
-        }
-        else
-        {
-            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
-            dsp_comp_hub.dsp_io->write_text("[Actions disabled]");
-        }
-
-        dsp_comp_hub.dsp_io->cursor_xy(21, current_line);
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-        dsp_comp_hub.dsp_io->write_text(" C ");
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-        dsp_comp_hub.dsp_io->write_text(" Connections");
-
-        dsp_comp_hub.dsp_io->cursor_xy(41, current_line);
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_field.c_str());
-        dsp_comp_hub.dsp_io->write_text(" V ");
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->hotkey_label.c_str());
-        dsp_comp_hub.dsp_io->write_text(" Volumes");
-
-        if (current_line != saved_options_line)
-        {
-            clear_options();
-            options_configured = false;
-        }
-
-        if (!options_configured)
-        {
-            cmd_actions->clickable_area.row = current_line;
-            cmd_connections->clickable_area.row = current_line;
-            cmd_volumes->clickable_area.row = current_line;
-
-            add_option_clickable(*cmd_actions);
-            add_option_clickable(*cmd_connections);
-            add_option_clickable(*cmd_volumes);
-
-            saved_options_line = current_line;
-            options_configured = true;
-        }
     }
     else
     {
@@ -298,6 +225,18 @@ void MDspResourceDetail::display_content()
 uint64_t MDspResourceDetail::get_update_mask() noexcept
 {
     return update_event::UPDATE_FLAG_DRBD;
+}
+
+void MDspResourceDetail::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> extra_entries;
+    extra_entries.push_back({" V ", " Volumes ", static_cast<uint32_t> ('V')});
+    extra_entries.push_back({" C ", " Connections ", static_cast<uint32_t> ('C')});
+    if (!dsp_comp_hub.dsp_shared->monitor_rsc.empty() && dsp_comp_hub.enable_drbd_actions)
+    {
+        extra_entries.push_back({" A ", " Actions ", static_cast<uint32_t> ('A')});
+    }
+    display_std_hotkeys(extra_entries);
 }
 
 bool MDspResourceDetail::key_pressed(const uint32_t key)
@@ -347,8 +286,6 @@ void MDspResourceDetail::display_activated()
 void MDspResourceDetail::display_deactivated()
 {
     MDspBase::display_deactivated();
-    clear_options();
-    options_configured = false;
 }
 
 void MDspResourceDetail::opt_actions()

@@ -5,6 +5,7 @@
 #include <terminal/DisplayId.h>
 #include <terminal/ModularDisplay.h>
 #include <string>
+#include <vector>
 
 class DisplaySelector
 {
@@ -14,6 +15,8 @@ class DisplaySelector
     }
 
     virtual bool switch_to_display(const std::string& display_name) = 0;
+    // Appends the names of the displays that switch_to_display accepts, in alphabetical order
+    virtual void get_display_names(std::vector<std::string>& names) = 0;
     virtual void switch_to_display(const DisplayId::display_page display_id) = 0;
     virtual void leave_display() = 0;
     virtual bool can_leave_display() = 0;

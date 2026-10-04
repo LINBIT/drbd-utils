@@ -35,6 +35,7 @@ class MDspTaskQueue : public MDspStdListBase
 
     virtual void display_task_header();
     virtual void display_list() override;
+    virtual void display_hotkeys() override;
 
     virtual bool key_pressed(const uint32_t key) override;
     virtual bool mouse_action(MouseEvent& mouse) override;

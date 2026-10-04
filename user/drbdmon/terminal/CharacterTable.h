@@ -34,12 +34,19 @@ class CharacterTable
     std::string sym_close;
 
     std::string sym_working;
+    // Separates the application working indicator from the input field of the command line
+    std::string sym_working_separator;
 
     std::string sync_blk_fin;
     std::string sync_blk_rmn;
 
     std::string checked_box;
     std::string unchecked_box;
+
+    // Frame line of panes at the bottom of the screen: horizontal line and scroll indicators
+    std::string frame_hrz;
+    std::string frame_more_above;
+    std::string frame_more_below;
 
     // @throws std::bad_alloc
     CharacterTable();

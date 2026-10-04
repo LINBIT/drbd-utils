@@ -36,6 +36,7 @@ InputField::~InputField() noexcept
 void InputField::key_pressed(const uint32_t key)
 {
     const size_t text_length = text.length();
+    const std::string prev_text = text;
     if (key == KeyCodes::DELETE)
     {
         if (cursor_pos < text_length)
@@ -137,6 +138,11 @@ void InputField::key_pressed(const uint32_t key)
         }
     }
 
+    if (text != prev_text)
+    {
+        completion_hint.clear();
+    }
+
     display();
     cursor();
 }
@@ -153,6 +159,7 @@ bool InputField::is_empty() const
 
 void InputField::set_text(const std::string& new_text)
 {
+    completion_hint.clear();
     if (new_text.length() <= max_length)
     {
         text = new_text;
@@ -167,6 +174,7 @@ void InputField::set_text(const std::string& new_text)
 
 void InputField::set_text(const char* const new_text)
 {
+    completion_hint.clear();
     text = new_text;
     if (text.length() > max_length)
     {
@@ -178,23 +186,54 @@ void InputField::set_text(const char* const new_text)
 
 void InputField::clear_text()
 {
+    completion_hint.clear();
     text.clear();
     cursor_pos = 0;
     update_positions();
+}
+
+void InputField::set_field_color(std::string ColorTable::* const color) noexcept
+{
+    field_color = color;
+}
+
+void InputField::set_completion_hint(const std::string& hint)
+{
+    completion_hint = hint;
+}
+
+const std::string& InputField::get_completion_hint() const noexcept
+{
+    return completion_hint;
 }
 
 void InputField::display()
 {
     dsp_comp_hub.dsp_io->cursor_xy(column, row);
     const size_t text_length = text.length();
-    dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->cmd_input.c_str());
+    const std::string& input_color = dsp_comp_hub.active_color_table->*field_color;
+    dsp_comp_hub.dsp_io->write_text(input_color.c_str());
     if (text_length >= 1)
     {
         update_positions();
         std::string dsp_text(
             text.substr(offset, std::min(text_length - offset, static_cast<size_t> (dsp_length)))
         );
-        dsp_comp_hub.dsp_io->write_string_field(dsp_text, dsp_length, true);
+        // The completion hint is displayed after the cursor, as far as it fits into the field
+        const size_t hint_length = cursor_pos == text_length ?
+            std::min(completion_hint.length(), dsp_length - dsp_text.length()) : 0;
+        if (hint_length >= 1)
+        {
+            dsp_comp_hub.dsp_io->write_text(dsp_text.c_str());
+            dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->cmd_completion.c_str());
+            dsp_comp_hub.dsp_io->write_string_field(completion_hint.substr(0, hint_length), hint_length, false);
+            dsp_comp_hub.dsp_io->write_text(input_color.c_str());
+            dsp_comp_hub.dsp_io->write_fill_char(' ', dsp_length - dsp_text.length() - hint_length);
+        }
+        else
+        {
+            dsp_comp_hub.dsp_io->write_string_field(dsp_text, dsp_length, true);
+        }
     }
     else
     {

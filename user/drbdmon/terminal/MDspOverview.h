@@ -30,8 +30,8 @@ class MDspOverview : public MDspMenuBase
 
     virtual void display_activated() override;
     virtual void display_content() override;
+    virtual void display_hotkeys() override;
     virtual bool key_pressed(const uint32_t key) override;
-    virtual bool mouse_action(MouseEvent& mouse) override;
 
     virtual uint64_t get_update_mask() noexcept override;
     virtual void display_closed() override;
@@ -90,9 +90,6 @@ class MDspOverview : public MDspMenuBase
 
     uint32_t    rsc_primary_count       {0};
     uint32_t    rsc_no_primary_count    {0};
-
-    std::function<void()>               cmd_fn_refresh_analysis;
-    std::unique_ptr<ClickableCommand>   cmd_refresh_analysis;
 
     void analyze_drbd_state();
 

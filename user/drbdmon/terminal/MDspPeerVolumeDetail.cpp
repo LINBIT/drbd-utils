@@ -9,14 +9,6 @@
 MDspPeerVolumeDetail::MDspPeerVolumeDetail(const ComponentsHub& comp_hub):
     MDspMenuBase::MDspMenuBase(comp_hub)
 {
-    cmd_fn_actions =
-        [this]() -> void
-        {
-            opt_actions();
-        };
-    cmd_actions = std::unique_ptr<ClickableCommand>(
-        new ClickableCommand("A", 1, 15, 1, 20, cmd_fn_actions)
-    );
 }
 
 MDspPeerVolumeDetail::~MDspPeerVolumeDetail() noexcept
@@ -184,44 +176,6 @@ void MDspPeerVolumeDetail::display_content()
                                     dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
                                 }
                             }
-
-                            if (is_action_available())
-                            {
-                                current_line += 2;
-                                dsp_comp_hub.dsp_io->cursor_xy(1, current_line);
-                                if (dsp_comp_hub.enable_drbd_actions)
-                                {
-                                    dsp_comp_hub.dsp_io->write_text(
-                                        dsp_comp_hub.active_color_table->hotkey_field.c_str()
-                                    );
-                                    dsp_comp_hub.dsp_io->write_text(" A ");
-                                    dsp_comp_hub.dsp_io->write_text(
-                                        dsp_comp_hub.active_color_table->hotkey_label.c_str()
-                                    );
-                                    dsp_comp_hub.dsp_io->write_text(" Actions");
-                                }
-                                else
-                                {
-                                    dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
-                                    dsp_comp_hub.dsp_io->write_text("[Actions disabled]");
-                                }
-
-                                if (current_line != saved_options_line)
-                                {
-                                    clear_options();
-                                    options_configured = false;
-                                }
-
-                                if (!options_configured)
-                                {
-                                    cmd_actions->clickable_area.row = current_line;
-
-                                    add_option_clickable(*cmd_actions);
-
-                                    saved_options_line = current_line;
-                                    options_configured = true;
-                                }
-                            }
                         }
                         else
                         {
@@ -259,6 +213,16 @@ uint64_t MDspPeerVolumeDetail::get_update_mask() noexcept
     return update_event::UPDATE_FLAG_DRBD;
 }
 
+void MDspPeerVolumeDetail::display_hotkeys()
+{
+    std::vector<DisplayCommon::hotkey_entry> extra_entries;
+    if (is_action_available() && dsp_comp_hub.enable_drbd_actions)
+    {
+        extra_entries.push_back({" A ", " Actions ", static_cast<uint32_t> ('A')});
+    }
+    display_std_hotkeys(extra_entries);
+}
+
 bool MDspPeerVolumeDetail::key_pressed(const uint32_t key)
 {
     // Skip MDspMenuBase, not using the option field
@@ -294,8 +258,6 @@ void MDspPeerVolumeDetail::display_activated()
 void MDspPeerVolumeDetail::display_deactivated()
 {
     MDspBase::display_deactivated();
-    clear_options();
-    options_configured = false;
 }
 
 void MDspPeerVolumeDetail::opt_actions()

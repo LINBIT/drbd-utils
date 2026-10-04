@@ -91,6 +91,22 @@ void MDspLogViewer::display_list()
     );
 }
 
+void MDspLogViewer::display_hotkeys()
+{
+    if (is_cursor_nav() || is_selecting())
+    {
+        const std::vector<DisplayCommon::hotkey_entry> item_entries =
+        {
+            {" DEL ", " Delete ", KeyCodes::DELETE}
+        };
+        display_list_hotkeys(item_entries);
+    }
+    else
+    {
+        display_list_hotkeys({});
+    }
+}
+
 bool MDspLogViewer::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspStdListBase::key_pressed(key);

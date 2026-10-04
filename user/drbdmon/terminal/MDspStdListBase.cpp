@@ -12,6 +12,64 @@ MDspStdListBase::~MDspStdListBase() noexcept
 {
 }
 
+void MDspStdListBase::display_list_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& item_entries)
+{
+    const bool cursor_nav = is_cursor_nav();
+    const bool selecting = is_selecting();
+
+    // Ordered by relevance, with the function keys in ascending order;
+    // entries that do not fit into the hotkey bar are dropped from the end
+    std::vector<DisplayCommon::hotkey_entry> entries;
+    entries.push_back({" F1 ", " Help ", KeyCodes::FUNC_01});
+    entries.push_back({" F2 ", " Main menu ", KeyCodes::FUNC_02});
+    entries.push_back({" F3 ", " Exit ", KeyCodes::FUNC_03});
+    if (cursor_nav)
+    {
+        entries.push_back({" ENTER ", " Details ", KeyCodes::ENTER});
+    }
+    else
+    {
+        entries.push_back({" TAB ", " Cursor ", KeyCodes::TAB});
+    }
+    entries.insert(entries.end(), item_entries.begin(), item_entries.end());
+    if (cursor_nav)
+    {
+        entries.push_back({" SPACE ", " Select ", static_cast<uint32_t> (' ')});
+    }
+    if (selecting)
+    {
+        entries.push_back({" F4 ", " Clear selection ", KeyCodes::FUNC_04});
+    }
+    entries.push_back({" / ", " Command ", static_cast<uint32_t> ('/')});
+    if (cursor_nav)
+    {
+        entries.push_back({" TAB ", " Page mode ", KeyCodes::TAB});
+    }
+    entries.push_back({" F5 ", " Refresh ", KeyCodes::FUNC_05});
+    if (get_page_count() > 1)
+    {
+        entries.push_back({" F6 ", " Go to page ", KeyCodes::FUNC_06});
+    }
+    if (dsp_comp_hub.dsp_selector->can_leave_display())
+    {
+        entries.push_back({" F10 ", " Close ", KeyCodes::FUNC_10});
+    }
+
+    dsp_comp_hub.dsp_common->display_hotkeys(entries);
+}
+
+void MDspStdListBase::display_object_list_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& nav_entries)
+{
+    std::vector<DisplayCommon::hotkey_entry> item_entries;
+    item_entries.push_back({" P ", " Problems ", static_cast<uint32_t> ('P')});
+    item_entries.insert(item_entries.end(), nav_entries.begin(), nav_entries.end());
+    if ((is_cursor_nav() || is_selecting()) && dsp_comp_hub.enable_drbd_actions)
+    {
+        item_entries.push_back({" A ", " Actions ", static_cast<uint32_t> ('A')});
+    }
+    display_list_hotkeys(item_entries);
+}
+
 void MDspStdListBase::display_content()
 {
     display_list();

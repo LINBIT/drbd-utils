@@ -14,6 +14,7 @@ class MDspTaskDetail : public MDspMenuBase
     virtual ~MDspTaskDetail() noexcept;
 
     virtual void display_content() override;
+    virtual void display_hotkeys() override;
     virtual uint64_t get_update_mask() noexcept override;
     virtual bool key_pressed(const uint32_t key) override;
 

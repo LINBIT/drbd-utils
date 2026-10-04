@@ -31,7 +31,7 @@ SRCS = \
 	Args.cpp ConfigOption.cpp terminal/CharacterTable.cpp terminal/ColorTable.cpp terminal/MouseEvent.cpp \
 	terminal/DisplayConsts.cpp terminal/GlobalCommandConsts.cpp terminal/ComponentsHub.cpp platform/Posix/AnsiControl.cpp \
 	terminal/DisplayController.cpp terminal/DisplayIo.cpp terminal/ScreenBuffer.cpp terminal/DisplayStyleCollection.cpp \
-	terminal/DisplayCommonImpl.cpp terminal/SharedData.cpp \
+	terminal/DisplayCommonImpl.cpp terminal/SharedData.cpp terminal/CommandArguments.cpp \
 	terminal/ClickableCommand.cpp terminal/GlobalCommandsImpl.cpp terminal/DrbdCommandsImpl.cpp \
 	terminal/EscSeqCodes.cpp terminal/KeyCodes.cpp terminal/InputCharCodes.cpp \
 	terminal/MDspMainMenu.cpp terminal/MDspResources.cpp terminal/MDspVolumes.cpp terminal/MDspConnections.cpp \

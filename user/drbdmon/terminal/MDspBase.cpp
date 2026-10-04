@@ -47,6 +47,11 @@ void MDspBase::notify_data_updated()
     // Default no-op action; to be overridden by subclasses
 }
 
+bool MDspBase::is_command_line_active() const noexcept
+{
+    return base_input_mode == base_input_mode_type::COMMAND;
+}
+
 void MDspBase::display()
 {
     dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_CURSOR_OFF.c_str());
@@ -68,10 +73,11 @@ void MDspBase::display()
 
     if (dsp_comp_hub.dsp_shared->debug_msg.empty())
     {
-        dsp_comp_hub.dsp_common->display_std_hotkeys();
+        display_hotkeys();
     }
     else
     {
+        dsp_comp_hub.dsp_common->clear_hotkeys();
         dsp_comp_hub.dsp_io->cursor_xy(1, dsp_comp_hub.term_rows);
         dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->alert.c_str());
         dsp_comp_hub.dsp_io->write_string_field(
@@ -86,6 +92,16 @@ void MDspBase::display()
     dsp_comp_hub.dsp_common->application_idle();
 
     reposition_text_cursor();
+}
+
+void MDspBase::display_hotkeys()
+{
+    display_std_hotkeys({});
+}
+
+void MDspBase::display_std_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& extra_entries)
+{
+    dsp_comp_hub.dsp_common->display_std_hotkeys(extra_entries, get_page_count() > 1);
 }
 
 void MDspBase::reposition_text_cursor()
@@ -188,12 +204,14 @@ bool MDspBase::key_pressed(const uint32_t key)
             dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_CURSOR_OFF.c_str());
             dsp_comp_hub.command_line->clear_text();
             dsp_comp_hub.dsp_common->display_command_line();
+            // Removes the list of commands, even if the display does not refresh itself
+            dsp_comp_hub.dsp_selector->refresh_display();
             leave_command_line_mode();
         }
         else
         {
-            dsp_comp_hub.dsp_common->application_idle();
-            reposition_text_cursor();
+            // The list of commands narrows down while the command is typed
+            dsp_comp_hub.dsp_selector->refresh_display();
         }
 
         intercepted = true;
@@ -321,7 +339,14 @@ bool MDspBase::mouse_action(MouseEvent& mouse)
             {
                 // Mouse clicked elsewhere, leave page navigation or command line mode,
                 // but pass on the click for handling by another class
+                const bool command_mode = base_input_mode == base_input_mode_type::COMMAND;
                 base_input_mode = base_input_mode_type::GLOBAL_KEYS;
+                if (command_mode)
+                {
+                    // Removes the list of commands, even if the display does not refresh itself
+                    dsp_comp_hub.dsp_selector->refresh_display();
+                    leave_command_line_mode();
+                }
             }
         }
         else

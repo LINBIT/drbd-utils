@@ -40,12 +40,18 @@ DisplayStyleCollection::DisplayStyleCollection()
         tbl.sym_close       = "\xE2\x9C\x95";
 
         tbl.sym_working     = "\xE2\x8C\x9B";
+        // Dotted vertical line (U+250A, light quadruple dash vertical)
+        tbl.sym_working_separator = "\xE2\x94\x8A";
 
         tbl.sync_blk_fin    = "\xE2\x96\x88";
         tbl.sync_blk_rmn    = "\xE2\x96\x91";
 
         tbl.checked_box     = "\xE2\x98\x92";
         tbl.unchecked_box   = "\xE2\x98\x90";
+
+        tbl.frame_hrz           = "\xE2\x94\x80";
+        tbl.frame_more_above    = "\xE2\x96\xB2";
+        tbl.frame_more_below    = "\xE2\x96\xBC";
     }
 
     {
@@ -77,12 +83,17 @@ DisplayStyleCollection::DisplayStyleCollection()
         tbl.sym_close       = "X";
 
         tbl.sym_working     = "X";
+        tbl.sym_working_separator = "|";
 
         tbl.sync_blk_fin    = "#";
         tbl.sync_blk_rmn    = ".";
 
         tbl.checked_box     = "Y";
         tbl.unchecked_box   = "N";
+
+        tbl.frame_hrz           = "-";
+        tbl.frame_more_above    = "^";
+        tbl.frame_more_below    = "v";
     }
 
     {
@@ -112,6 +123,7 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.bg_cmd          = "\x1B[48;5;238m";
         clr.cmd_label       = "\x1B[48;5;20m\x1B[38;5;254m";
         clr.cmd_input       = "\x1B[48;5;18m\x1B[38;5;254m";
+        clr.cmd_completion  = "\x1B[48;5;18m\x1B[38;5;246m";
 
         clr.title_bar       = "\x1B[48;5;35m\x1B[38;5;22m";
         clr.list_header     = "\x1B[48;5;254m\x1B[38;5;0m";
@@ -137,6 +149,10 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.option_text     = "\x1B[38;5;35m";
 
         clr.sym_close       = "\x1B[48;5;196m\x1B[38;5;15m";
+
+        clr.menu_frame      = "\x1B[38;5;245m";
+        clr.menu_title      = "\x1B[38;5;231m";
+        clr.menu_key_match  = "\x1B[48;5;226m\x1B[38;5;0m";
     }
 
     {
@@ -166,6 +182,7 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.bg_cmd          = "\x1B[48;5;254m";
         clr.cmd_label       = "\x1B[48;5;39m\x1B[38;5;232m";
         clr.cmd_input       = "\x1B[48;5;51m\x1B[38;5;232m";
+        clr.cmd_completion  = "\x1B[48;5;51m\x1B[38;5;243m";
 
         clr.title_bar       = "\x1B[48;5;35m\x1B[38;5;22m";
         clr.list_header     = "\x1B[48;5;0m\x1B[38;5;254m";
@@ -191,6 +208,10 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.option_text     = "\x1B[38;5;35m";
 
         clr.sym_close       = "\x1B[48;5;196m\x1B[38;5;0m";
+
+        clr.menu_frame      = "\x1B[38;5;240m";
+        clr.menu_title      = "\x1B[38;5;0m";
+        clr.menu_key_match  = "\x1B[48;5;226m\x1B[38;5;0m";
     }
 
     {
@@ -220,6 +241,7 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.bg_cmd          = "\x1B[44m";
         clr.cmd_label       = "\x1B[39m";   // Default color
         clr.cmd_input       = "\x1B[44m\x1B[37m";
+        clr.cmd_completion  = "\x1B[44m\x1B[36m";
 
         clr.title_bar       = "\x1B[42m\x1B[30m";
         clr.list_header     = "\x1B[47m\x1B[30m";
@@ -245,6 +267,10 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.option_text     = "\x1B[0;32m";
 
         clr.sym_close       = "\x1B[41m\x1B[1;37m";
+
+        clr.menu_frame      = "\x1B[37m";
+        clr.menu_title      = "\x1B[1;37m";
+        clr.menu_key_match  = "\x1B[43m\x1B[30m";
     }
 
     {
@@ -274,6 +300,7 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.bg_cmd          = "\x1B[44m";
         clr.cmd_label       = "\x1B[39m";   // Default color
         clr.cmd_input       = "\x1B[44m\x1B[37m";
+        clr.cmd_completion  = "\x1B[44m\x1B[36m";
 
         clr.title_bar       = "\x1B[42m\x1B[30m";
         clr.list_header     = "\x1B[40m\x1B[37m";
@@ -299,6 +326,10 @@ DisplayStyleCollection::DisplayStyleCollection()
         clr.option_text     = "\x1B[0;32m";
 
         clr.sym_close       = "\x1B[41m\x1B[30m";
+
+        clr.menu_frame      = "\x1B[30m";
+        clr.menu_title      = "\x1B[1;30m";
+        clr.menu_key_match  = "\x1B[43m\x1B[30m";
     }
 }
 

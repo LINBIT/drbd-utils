@@ -9,6 +9,8 @@
 #include <StringTokenizer.h>
 #include <comparators.h>
 #include <string_transformations.h>
+#include <terminal/CommandInfo.h>
+#include <vector>
 
 template<class T>
 class CommandsBase
@@ -16,11 +18,17 @@ class CommandsBase
   protected:
     typedef bool (T::*cmd_func_type)(const std::string& command, StringTokenizer& tokenizer);
 
-    class Entry
+    class Entry : public CommandInfo
     {
       public:
-        Entry(const std::string* const key_ref, const cmd_func_type cmd_func_ref):
-            key(key_ref),
+        Entry(
+            const std::string* const    name_ref,
+            const char* const           syntax_ref,
+            const char* const           description_ref,
+            const argument_type         argument_ref,
+            const cmd_func_type         cmd_func_ref
+        ):
+            CommandInfo(name_ref, syntax_ref, description_ref, argument_ref),
             cmd_func(cmd_func_ref)
         {
         }
@@ -29,7 +37,6 @@ class CommandsBase
         {
         }
 
-        const std::string*  key         {nullptr};
         const cmd_func_type cmd_func    {nullptr};
     };
 
@@ -52,7 +59,7 @@ class CommandsBase
     {
         try
         {
-            cmd_map->insert(command_entry.key, &command_entry);
+            cmd_map->insert(command_entry.name, &command_entry);
         }
         catch (dsaext::DuplicateInsertException&)
         {
@@ -60,78 +67,23 @@ class CommandsBase
         }
     }
 
-    virtual bool complete_command(const std::string& prefix, std::string& completion)
+    // Appends the commands that start with the specified upper-case prefix, in alphabetical order
+    virtual void get_matching_commands(const std::string& prefix, std::vector<const CommandInfo*>& matches)
     {
-        bool unique = false;
-        const std::string prefix_upper = string_transformations::uppercase_copy_of(prefix);
-        typename CommandMap::Node* cmd_node = cmd_map->get_ceiling_node(&prefix_upper);
+        typename CommandMap::Node* cmd_node = cmd_map->get_ceiling_node(&prefix);
         if (cmd_node != nullptr)
         {
-            const std::string* cmd_key_ptr = cmd_node->get_key();
-            if (prefix_upper == *cmd_key_ptr)
+            typename CommandMap::ValuesIterator cmd_iter(*cmd_map, *cmd_node);
+            while (cmd_iter.has_next())
             {
-                unique = true;
-                completion = *cmd_key_ptr;
-            }
-            else
-            {
-                if (cmd_key_ptr->find(prefix_upper) == 0)
+                const Entry* const cmd_entry = cmd_iter.next();
+                if (cmd_entry->name->compare(0, prefix.length(), prefix) != 0)
                 {
-                    size_t completion_count = 1;
-
-                    std::string common_completion = *cmd_key_ptr;
-                    size_t common_length = common_completion.length();
-                    const char* const common_chars = common_completion.c_str();
-
-                    const size_t prefix_length = prefix_upper.length();
-
-                    typename CommandMap::KeysIterator cmd_key_iter(*cmd_map, *cmd_node);
-                    // Skip the start node
-                    cmd_key_iter.next();
-                    while (cmd_key_iter.has_next() && common_length > prefix_length)
-                    {
-                        cmd_key_ptr = cmd_key_iter.next();
-
-                        if (cmd_key_ptr->find(prefix_upper) == 0)
-                        {
-                            ++completion_count;
-
-                            const char* const cmd_key_chars = cmd_key_ptr->c_str();
-                            size_t compare_idx = prefix_length;
-                            while (compare_idx < common_length)
-                            {
-                                if (cmd_key_chars[compare_idx] != common_chars[compare_idx])
-                                {
-                                    break;
-                                }
-                                ++compare_idx;
-                            }
-                            if (compare_idx < common_length)
-                            {
-                                common_length = compare_idx;
-                            }
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-
-                    completion = common_completion.substr(0, common_length);
-                    unique = completion_count == 1;
+                    break;
                 }
-                else
-                {
-                    // No match
-                    completion = "";
-                }
+                matches.push_back(cmd_entry);
             }
         }
-        else
-        {
-            completion = "";
-        }
-        return unique;
     }
 };
 

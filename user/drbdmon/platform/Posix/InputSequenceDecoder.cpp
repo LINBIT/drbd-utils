@@ -291,7 +291,10 @@ uint32_t InputSequenceDecoder::update_mouse_event(const char in_char, MouseEvent
             {
                 try
                 {
-                    const uint8_t action = dsaext::parse_unsigned_int8(saved_seq);
+                    // Mouse actions with modifier keys pressed are handled like those without
+                    const uint8_t action = static_cast<uint8_t> (
+                        dsaext::parse_unsigned_int8(saved_seq) & ~MOUSE_MODIFIER_BITS
+                    );
                     if (action == 0)
                     {
                         mouse_event_data.button = MouseEvent::button_id::BUTTON_01;

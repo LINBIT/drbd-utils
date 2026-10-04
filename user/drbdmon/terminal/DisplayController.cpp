@@ -447,7 +447,12 @@ void DisplayController::terminal_size_changed_impl()
             DisplayConsts::CMD_LINE_X,
             dsp_comp_hub.term_rows - DisplayConsts::CMD_LINE_Y
         );
-        dsp_comp_hub.command_line->set_field_length(dsp_comp_hub.term_cols - DisplayConsts::CMD_LINE_X + 1);
+        // The application working indicator is displayed at the end of the command line, after a separator
+        // symbol that follows the input field: The separator, a space and the indicator take up the last
+        // HOURGLASS_X + 2 columns
+        dsp_comp_hub.command_line->set_field_length(
+            dsp_comp_hub.term_cols - DisplayConsts::CMD_LINE_X + 1 - (DisplayConsts::HOURGLASS_X + 2)
+        );
 
         dsp_comp_hub.dsp_io->set_screen_dimensions(dsp_comp_hub.term_cols, dsp_comp_hub.term_rows);
     }
@@ -479,8 +484,29 @@ void DisplayController::mouse_action(MouseEvent& mouse)
 {
     if (dsp_comp_hub_mgr->have_term_size && dsp_comp_hub_mgr->config->enable_mouse_nav)
     {
-        active_display->mouse_action(mouse);
-        cond_refresh_display();
+        // Clicking a hotkey in the hotkey bar has the same effect as pressing the key
+        uint32_t hotkey = KeyCodes::NONE;
+        if (mouse.button == MouseEvent::button_id::BUTTON_01 &&
+            mouse.event == MouseEvent::event_id::MOUSE_RELEASE &&
+            mouse.coord_row == dsp_comp_hub_mgr->term_rows)
+        {
+            hotkey = dsp_comp_hub_mgr->dsp_common->get_hotkey_at(mouse.coord_column);
+        }
+
+        if (hotkey != KeyCodes::NONE)
+        {
+            key_pressed(hotkey);
+        }
+        else
+        {
+            // The list of commands is displayed on top of the active display while a command is entered
+            if (!(active_display->is_command_line_active() &&
+                dsp_comp_hub_mgr->dsp_common->command_pane_mouse_action(mouse)))
+            {
+                active_display->mouse_action(mouse);
+            }
+            cond_refresh_display();
+        }
     }
     dsp_comp_hub_mgr->dsp_io->flush();
 }
@@ -497,6 +523,10 @@ void DisplayController::display()
         {
             refresh_display_flag = false;
             active_display->display();
+            if (active_display->is_command_line_active())
+            {
+                dsp_comp_hub.dsp_common->display_command_pane();
+            }
             ++loop_guard;
         }
         while (refresh_display_flag && loop_guard < MAX_DSP_REFRESH_LOOPS);
@@ -583,6 +613,15 @@ bool DisplayController::switch_to_display(const std::string& display_name)
         switched = true;
     }
     return switched;
+}
+
+void DisplayController::get_display_names(std::vector<std::string>& names)
+{
+    DisplayMap::KeysIterator name_iter(*dsp_map);
+    while (name_iter.has_next())
+    {
+        names.push_back(*(name_iter.next()));
+    }
 }
 
 void DisplayController::switch_to_display(const DisplayId::display_page display_id)

@@ -45,7 +45,10 @@ class DrbdCommandsImpl : public DrbdCommands, public CommandsBase<DrbdCommandsIm
     virtual ~DrbdCommandsImpl() noexcept;
 
     virtual bool execute_command(const std::string& command, StringTokenizer& tokenizer) override;
-    virtual bool complete_command(const std::string& prefix, std::string& completion) override;
+    virtual void get_matching_commands(
+        const std::string&              prefix,
+        std::vector<const CommandInfo*>& matches
+    ) override;
 
     virtual void exec_start(const std::string& rsc_name) override;
     virtual void exec_stop(const std::string& rsc_name) override;

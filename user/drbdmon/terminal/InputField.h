@@ -40,6 +40,12 @@ class InputField
     virtual void set_offset(const uint16_t new_offset);
     virtual void set_field_length(const uint16_t field_length);
     virtual void set_max_length(const uint16_t length);
+    // Selects the color table entry for the field's background and text, by default ColorTable::cmd_input
+    virtual void set_field_color(std::string ColorTable::* const color) noexcept;
+    // Sets the completion hint, which is displayed after the text while the cursor is at the end of the text.
+    // The hint is cleared whenever the text changes.
+    virtual void set_completion_hint(const std::string& hint);
+    virtual const std::string& get_completion_hint() const noexcept;
     virtual void display();
     virtual void cursor();
     virtual bool mouse_action(MouseEvent& mouse);
@@ -50,6 +56,7 @@ class InputField
     const ComponentsHub&        dsp_comp_hub;
 
     std::string     text;
+    std::string     completion_hint;
 
     uint16_t        column          {1};
     uint16_t        row             {1};
@@ -58,6 +65,8 @@ class InputField
     uint16_t        dsp_length      {40};
     uint16_t        offset          {0};
     uint16_t        cursor_pos      {0};
+
+    std::string ColorTable::*   field_color {&ColorTable::cmd_input};
 
     void update_positions();
 };

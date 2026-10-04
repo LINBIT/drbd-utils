@@ -6,6 +6,7 @@
 #include <terminal/ComponentsHub.h>
 #include <terminal/MouseEvent.h>
 #include <terminal/ClickableCommand.h>
+#include <vector>
 
 class MDspBase : public ModularDisplay
 {
@@ -31,8 +32,12 @@ class MDspBase : public ModularDisplay
 
     virtual void notify_data_updated() override;
 
+    virtual bool is_command_line_active() const noexcept override;
+
     virtual void display() override;
     virtual void display_content() = 0;
+    // Displays the hotkey bar; displays with additional hotkeys may override this
+    virtual void display_hotkeys();
     virtual void reposition_text_cursor() final;
 
     // To be overridden by subclasses. Do not call this method directly, call reposition_text_cursor instead.
@@ -78,6 +83,9 @@ class MDspBase : public ModularDisplay
 
   protected:
     bool        autoscroll          {false};
+
+    // Displays the standard hotkey bar with the specified display specific hotkeys
+    void display_std_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& extra_entries);
 
   private:
     enum class base_input_mode_type : uint8_t

@@ -71,6 +71,7 @@ class DisplayController : public GenericDisplay, public DisplaySelector
     virtual void mouse_action(MouseEvent& mouse) override;
 
     virtual bool switch_to_display(const std::string& display_name) override;
+    virtual void get_display_names(std::vector<std::string>& names) override;
     virtual void switch_to_display(const DisplayId::display_page display_id) override;
     virtual void leave_display() override;
     virtual bool can_leave_display() override;

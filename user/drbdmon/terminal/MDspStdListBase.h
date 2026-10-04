@@ -4,6 +4,7 @@
 #include <default_types.h>
 #include <terminal/MDspBase.h>
 #include <terminal/MouseEvent.h>
+#include <vector>
 
 class MDspStdListBase : public MDspBase
 {
@@ -37,6 +38,15 @@ class MDspStdListBase : public MDspBase
     virtual bool is_selecting() = 0;
     virtual void toggle_select_cursor_item() = 0;
     virtual void clear_selection() = 0;
+
+  protected:
+    // Displays the hotkey bar of a list. The display specific hotkeys for the item under the cursor or
+    // for the selected items are inserted after the ENTER/TAB hotkey.
+    void display_list_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& item_entries);
+
+    // Displays the hotkey bar of a DRBD object list. The display specific navigation hotkeys
+    // are inserted after the problem mode hotkey.
+    void display_object_list_hotkeys(const std::vector<DisplayCommon::hotkey_entry>& nav_entries);
 
   private:
     bool list_focused       {false};

@@ -596,6 +596,18 @@ void MDspConnections::toggle_select_cursor_item()
     }
 }
 
+void MDspConnections::display_hotkeys()
+{
+    const std::vector<DisplayCommon::hotkey_entry> nav_entries =
+    {
+        {" R ", " Resources ", static_cast<uint32_t> ('R')},
+        // V shows the peer volumes of the connection under the cursor, or the resource's volumes otherwise
+        is_cursor_nav() ? DisplayCommon::hotkey_entry{" V ", " Peer volumes ", static_cast<uint32_t> ('V')} :
+            DisplayCommon::hotkey_entry{" V ", " Volumes ", static_cast<uint32_t> ('V')}
+    };
+    display_object_list_hotkeys(nav_entries);
+}
+
 bool MDspConnections::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspStdListBase::key_pressed(key);

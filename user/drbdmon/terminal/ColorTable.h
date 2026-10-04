@@ -36,6 +36,8 @@ class ColorTable
     std::string cmd_label;
     // Command line input
     std::string cmd_input;
+    // Completion hint after the cursor on the command line, on the command line input background
+    std::string cmd_completion;
 
     // Application title bar
     std::string title_bar;
@@ -75,6 +77,12 @@ class ColorTable
 
     // Color for the close-display symbol
     std::string sym_close;
+
+    // Panes at the bottom of the screen: frame line, title, and the part of listed entries that matches
+    // the typed text
+    std::string menu_frame;
+    std::string menu_title;
+    std::string menu_key_match;
 
     // @throws std::bad_alloc
     ColorTable();

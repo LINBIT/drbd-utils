@@ -286,6 +286,16 @@ void MDspVolumes::display_volume_header()
     dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
 }
 
+void MDspVolumes::display_hotkeys()
+{
+    const std::vector<DisplayCommon::hotkey_entry> nav_entries =
+    {
+        {" R ", " Resources ", static_cast<uint32_t> ('R')},
+        {" C ", " Connections ", static_cast<uint32_t> ('C')}
+    };
+    display_object_list_hotkeys(nav_entries);
+}
+
 bool MDspVolumes::key_pressed(const uint32_t key)
 {
     bool intercepted = MDspStdListBase::key_pressed(key);
