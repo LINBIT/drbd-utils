@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <chrono>
 
+#include <EventsSource.h>
 #include <MessageLog.h>
 #include <exceptions.h>
 
@@ -15,7 +16,7 @@ extern "C"
     #include <sys/types.h>
 }
 
-class EventsSourceSpawner
+class EventsSourceSpawner : public EventsSource
 {
   public:
     static const char* const EVENTS_PROGRAM;
@@ -30,31 +31,32 @@ class EventsSourceSpawner
 
     EventsSourceSpawner(const EventsSourceSpawner& orig) = delete;
     EventsSourceSpawner& operator=(const EventsSourceSpawner& orig) = delete;
-    EventsSourceSpawner(EventsSourceSpawner&& orig) = default;
-    EventsSourceSpawner& operator=(EventsSourceSpawner&& orig) = default;
+    EventsSourceSpawner(EventsSourceSpawner&& orig) = delete;
+    EventsSourceSpawner& operator=(EventsSourceSpawner&& orig) = delete;
 
     virtual pid_t get_process_id();
     virtual int get_events_out_fd();
     virtual int get_events_err_fd();
 
     // @throws std::bad_alloc, EventSourceException
-    virtual void spawn_source(const std::string* const save_file_path_ptr);
+    virtual void spawn_source(const std::string* const save_file_path_ptr) override;
 
     // @throws EventsSourceException
-    virtual void cleanup_child_processes();
+    virtual void cleanup_child_processes() override;
   private:
     MessageLog& log;
 
-    void close_pipe();
+    // @throws EventsSourceException
+    void prepare_pipe_fd(int& fd);
 
+    // @throws EventsSourceException
     void set_nonblocking(int fd);
+
+    void set_stdin_nonblocking() noexcept;
+    void restore_stdin_nonblocking() noexcept;
 
     // @throws EventsSourceException
     void checked_int_rc(int rc) const;
-
-    // @throws std::bad_alloc
-    char** init_spawn_args() const;
-    void destroy_spawn_args(char** spawn_args) const noexcept;
 
     // @throws EventsSourceException
     void cleanup_child_processes_impl();
@@ -64,6 +66,9 @@ class EventsSourceSpawner
     pid_t spawned_pid {-1};
     int   out_pipe_fd[2]  {-1, -1};
     int   err_pipe_fd[2]  {-1, -1};
+
+    bool  stdin_flags_saved {false};
+    int   stdin_orig_flags  {0};
 };
 
 #endif	/* EVENTSSOURCESPAWNER_H */

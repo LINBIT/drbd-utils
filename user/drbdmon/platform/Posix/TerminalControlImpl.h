@@ -21,6 +21,8 @@ class TerminalControlImpl : public TerminalControl
     // @throws TerminalControl::Exception
     virtual void restore_terminal() override;
 
+    virtual void enableMouseNavigation(const bool enable) override;
+
   private:
     bool have_orig_termios {false};
     struct termios orig_termios;

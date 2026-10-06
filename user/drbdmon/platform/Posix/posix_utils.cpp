@@ -1,11 +1,20 @@
-#include <utils.h>
+#include <platform/Posix/posix_utils.h>
+#include <platform/time_utils.h>
 #include <exceptions.h>
 #include <cstring>
+#include <cerrno>
 
 extern "C"
 {
     #include <unistd.h>
     #include <spawn.h>
+    #include <time.h>
+    #include <signal.h>
+}
+
+bool time_utils::to_utc_fields(const std::time_t time_value, std::tm& fields) noexcept
+{
+    return gmtime_r(&time_value, &fields) != nullptr;
 }
 
 namespace posix
@@ -28,14 +37,29 @@ namespace posix
         }
     }
 
+    void unblock_exit_signals() noexcept
+    {
+        sigset_t signal_mask;
+        if (sigemptyset(&signal_mask) == 0)
+        {
+            // These calls are unchecked; if adding a signal fails,
+            // it cannot be fixed anyway
+            sigaddset(&signal_mask, SIGTERM);
+            sigaddset(&signal_mask, SIGINT);
+            sigaddset(&signal_mask, SIGHUP);
+            pthread_sigmask(SIG_UNBLOCK, &signal_mask, nullptr);
+        }
+    }
+
     // @throws std::bad_alloc, EventsSourceException
     SpawnFileActions::SpawnFileActions()
     {
         actions_mgr = std::unique_ptr<posix_spawn_file_actions_t>(new posix_spawn_file_actions_t);
         actions = actions_mgr.get();
-        if (posix_spawn_file_actions_init(actions) != 0)
+        const int rc = posix_spawn_file_actions_init(actions);
+        if (rc != 0)
         {
-            if (errno == ENOMEM)
+            if (rc == ENOMEM)
             {
                 throw std::bad_alloc();
             }
@@ -54,9 +78,10 @@ namespace posix
     {
         attr_mgr = std::unique_ptr<posix_spawnattr_t>(new posix_spawnattr_t);
         attr = attr_mgr.get();
-        if (posix_spawnattr_init(attr) != 0)
+        const int rc = posix_spawnattr_init(attr);
+        if (rc != 0)
         {
-            if (errno == ENOMEM)
+            if (rc == ENOMEM)
             {
                 throw std::bad_alloc();
             }
@@ -121,7 +146,7 @@ namespace posix
     Pipe::Pipe(int (*pipe_fd)[2])
     {
         managed_pipe = pipe_fd;
-        if (pipe2(*pipe_fd, 0) != 0)
+        if (pipe(*pipe_fd) != 0)
         {
             throw EventsSourceException();
         }

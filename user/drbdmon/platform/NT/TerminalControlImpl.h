@@ -20,9 +20,15 @@ class TerminalControlImpl : public TerminalControl
     // @throws TerminalControl::Exception
     virtual void restore_terminal() override;
 
+    virtual void enableMouseNavigation(const bool enable) override;
+
   private:
-    bool    have_orig_mode  {false};
-    DWORD   orig_mode       {0};
+    bool    have_orig_in_mode   {false};
+    bool    have_orig_out_mode  {false};
+    bool    have_orig_out_cp    {false};
+    DWORD   orig_in_mode        {0};
+    DWORD   orig_out_mode       {0};
+    UINT    orig_out_cp         {0};
 
     bool restore_terminal_impl() noexcept;
 };

@@ -27,6 +27,7 @@ void MDspTaskDetail::display_content()
     {
         std::unique_ptr<std::string> proc_stdout;
         std::unique_ptr<std::string> proc_stderr;
+        std::unique_ptr<std::string> proc_error;
 
         std::mutex& queue_lock = dsp_comp_hub.sub_proc_queue->get_queue_lock();
         std::unique_lock<std::mutex> lock(queue_lock);
@@ -66,9 +67,11 @@ void MDspTaskDetail::display_content()
 
                         proc_stdout = std::unique_ptr<std::string>(new std::string());
                         proc_stderr = std::unique_ptr<std::string>(new std::string());
+                        proc_error = std::unique_ptr<std::string>(new std::string());
 
                         *proc_stdout = task_proc->get_stdout_output();
                         *proc_stderr = task_proc->get_stderr_output();
+                        *proc_error = task_proc->get_error_message();
                     }
                 }
 
@@ -108,13 +111,15 @@ void MDspTaskDetail::display_content()
 
             lock.unlock();
 
-            if (!fin_initialized && proc_stdout != nullptr && proc_stderr != nullptr)
+            if (!fin_initialized && proc_stdout != nullptr && proc_stderr != nullptr && proc_error != nullptr)
             {
                 std::string filtered_stdout;
                 std::string filtered_stderr;
+                std::string filtered_error;
 
                 string_transformations::replace_escape(*proc_stdout, filtered_stdout);
                 string_transformations::replace_escape(*proc_stderr, filtered_stderr);
+                string_transformations::replace_escape(*proc_error, filtered_error);
 
                 const size_t proc_stdout_length = filtered_stdout.length();
                 const size_t proc_stderr_length = filtered_stderr.length();
@@ -123,6 +128,13 @@ void MDspTaskDetail::display_content()
                 const bool have_proc_stderr = proc_stderr_length > 0;
 
                 proc_info.append("\n\n");
+                if (!filtered_error.empty())
+                {
+                    // The reason why the task failed, e.g. because the external program could not be executed
+                    proc_info.append("\x1B\x02" "Error:" "\x1B\xFF" "\n");
+                    proc_info.append(filtered_error);
+                    proc_info.append("\n\n");
+                }
                 if (have_proc_stdout || have_proc_stderr)
                 {
                     proc_info.reserve(proc_info.length() + proc_stdout_length + proc_stderr_length + 0x400);
@@ -216,7 +228,14 @@ void MDspTaskDetail::display_content()
                     dsp_comp_hub.dsp_io->write_text("Exit code:");
                     dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.active_color_table->rst.c_str());
                     dsp_comp_hub.dsp_io->cursor_xy(21, current_line);
-                    if (task_state == SubProcessQueue::entry_state_type::ENDED)
+                    if (task_state == SubProcessQueue::entry_state_type::ENDED &&
+                        exit_code == SubProcess::EXIT_STATUS_FAILED)
+                    {
+                        dsp_comp_hub.dsp_io->write_text("(FAILED)");
+                    }
+                    else
+                    if (task_state == SubProcessQueue::entry_state_type::ENDED &&
+                        exit_code != SubProcess::EXIT_STATUS_NONE)
                     {
                         dsp_comp_hub.dsp_io->write_fmt("%d", exit_code);
                     }

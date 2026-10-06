@@ -10,7 +10,6 @@
 #include <map_types.h>
 // https://github.com/raltnoeder/cppdsaext
 #include <dsaext.h>
-#include <utils.h>
 #include <exceptions.h>
 
 class DrbdConnection;

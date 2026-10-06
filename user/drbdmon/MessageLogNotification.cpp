@@ -14,6 +14,7 @@ MessageLogNotification::~MessageLogNotification() noexcept
 
 void MessageLogNotification::notify_log_changed() noexcept
 {
+	notified_flag.store(true);
     wakeup_target->wakeup_wait();
 }
 

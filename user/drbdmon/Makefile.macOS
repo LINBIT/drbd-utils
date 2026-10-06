@@ -1,0 +1,86 @@
+# Makefile for building DRBDmon on macOS
+#
+# Run in this directory:
+#   make -f Makefile.macOS           Build drbdmon and drbd-events-log-supplier
+#   make -f Makefile.macOS clean     Remove the object files and the binaries
+#
+# Derived from the Linux Makefile, with the Linux-specific platform files replaced by the
+# macOS-specific ones. The object files and binaries are created in a separate directory,
+# because the Linux build creates files with the same names (e.g., DrbdMon.o, drbdmon) in the
+# source directories.
+#
+# Changes to header files are not tracked, run "make -f Makefile.macOS clean" after changing one.
+#
+# Requires the generated header files ../shared/config.h and ../shared/drbd_buildtag.h
+
+CXX = clang++
+# Same warnings as the Linux build, but without turning them into errors, because clang
+# reports some warnings that gcc does not
+CXXFLAGS = -std=c++11 -I. -I../shared -Icppdsaext/src -Wall -pedantic -fPIC -O2 \
+-Wsign-compare -Wpointer-arith -Wswitch-default -Wswitch-enum -Wtype-limits \
+-Wmissing-declarations -Wshadow
+# macOS does not have a separate librt
+LIBS = -lpthread
+
+OBJDIR = build-macos
+
+binaries := $(OBJDIR)/drbdmon $(OBJDIR)/drbd-events-log-supplier
+
+all: $(binaries)
+
+dsaext-obj := cppdsaext/src/dsaext.o
+integerparse-obj := cppdsaext/src/integerparse.o
+supplier-obj := drbd-events-log-supplier.o
+
+l-obj := DrbdMon.o DrbdMonConsts.o MessageLog.o IntervalTimer.o SubProcessNotification.o
+l-obj += MessageLogNotification.o
+l-obj += objects/DrbdResource.o objects/DrbdRole.o objects/DrbdVolume.o objects/DrbdConnection.o
+l-obj += objects/VolumesContainer.o objects/StateFlags.o platform/Posix/EventsSourceSpawner.o
+l-obj += objects/ResourceDirectory.o
+l-obj += Args.o ConfigOption.o terminal/CharacterTable.o terminal/ColorTable.o terminal/MouseEvent.o
+l-obj += terminal/DisplayConsts.o terminal/GlobalCommandConsts.o terminal/ComponentsHub.o platform/Posix/AnsiControl.o
+l-obj += terminal/DisplayController.o terminal/DisplayIo.o terminal/ScreenBuffer.o terminal/DisplayStyleCollection.o
+l-obj += terminal/DisplayCommonImpl.o terminal/SharedData.o
+l-obj += terminal/ClickableCommand.o terminal/GlobalCommandsImpl.o terminal/DrbdCommandsImpl.o
+l-obj += terminal/EscSeqCodes.o terminal/KeyCodes.o terminal/InputCharCodes.o
+l-obj += terminal/MDspMainMenu.o terminal/MDspResources.o terminal/MDspVolumes.o terminal/MDspConnections.o
+l-obj += terminal/MDspPeerVolumes.o terminal/MDspLogViewer.o terminal/MDspTaskQueue.o terminal/MDspTaskDetail.o
+l-obj += terminal/MDspResourceActions.o terminal/MDspConnectionActions.o terminal/MDspVolumeActions.o
+l-obj += terminal/MDspPeerVolumeActions.o
+l-obj += terminal/MDspResourceDetail.o terminal/MDspVolumeDetail.o terminal/MDspConnectionDetail.o
+l-obj += terminal/MDspPeerVolumeDetail.o terminal/resync_progress.o
+l-obj += terminal/MDspBase.o terminal/MDspStdListBase.o terminal/MDspMenuBase.o terminal/MDspMessage.o
+l-obj += terminal/InputField.o terminal/DisplayId.o terminal/DisplayIdMap.o terminal/MDspHelp.o
+l-obj += terminal/MDspPgmInfo.o terminal/MDspHelpIndex.o terminal/MDspConfiguration.o terminal/MDspWaitMsg.o
+l-obj += terminal/TextColumn.o terminal/HelpText.o terminal/DisplayUpdateEvent.o terminal/TerminalControl.o
+l-obj += terminal/MDspSelectionFilter.o terminal/selection_filter.o terminal/MDspBulkActions.o
+l-obj += terminal/MDspExportSelection.o terminal/MDspImportSelection.o terminal/MDspOverview.o
+l-obj += subprocess/SubProcessQueue.o subprocess/SubProcess.o subprocess/CmdLine.o subprocess/DrbdCmdConsts.o
+l-obj += subprocess/MacOS/SubProcessMac.o platform/Posix/TerminalControlImpl.o platform/Posix/InputSequenceDecoder.o
+l-obj += subprocess/ThreadQueue.o subprocess/Posix/DrbdCmdPath.o
+l-obj += platform/MacOS/SystemApiImpl.o platform/MacOS/EventsIo.o platform/Posix/TermSizeImpl.o
+l-obj += platform/Posix/IntervalTimerImpl.o platform/Posix/timespec_calc.o platform/Posix/posix_utils.o
+l-obj += platform/Posix/DisplayIoImpl.o
+l-obj += configuration/CfgEntryStore.o configuration/CfgEntryBoolean.o configuration/CfgEntryIntegerTypes.o
+l-obj += configuration/CfgEntry.o configuration/Configuration.o platform/IoException.o
+l-obj += persistent_configuration.o
+l-obj += StringTokenizer.o Once.o comparators.o exceptions.o integerfmt.o string_transformations.o
+l-obj += string_matching.o environment_variables.o
+
+ls-obj := drbdmon_main.o $(l-obj) $(dsaext-obj) $(integerparse-obj)
+
+$(OBJDIR)/drbdmon: $(addprefix $(OBJDIR)/,$(ls-obj))
+	$(CXX) -o $@ $(CPPFLAGS) $(CXXFLAGS) $^ $(LIBS)
+
+$(OBJDIR)/drbd-events-log-supplier: $(OBJDIR)/$(supplier-obj)
+	$(CXX) -o $@ $(CPPFLAGS) $(CXXFLAGS) $^
+
+# Object files are created in OBJDIR, in the same subdirectories as their source files
+$(OBJDIR)/%.o: %.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<
+
+clean:
+	rm -rf $(OBJDIR)
+
+.PHONY: all clean

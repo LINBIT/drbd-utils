@@ -20,7 +20,7 @@ class MessageLogNotification : public MessageLogObserver
     MessageLog&     log;
     EventsIoWakeup* wakeup_target;
 
-    std::atomic<bool>   notified_flag;
+    std::atomic<bool>   notified_flag {false};
 };
 
 #endif /* MESSAGELOGNOTIFICATION_H */

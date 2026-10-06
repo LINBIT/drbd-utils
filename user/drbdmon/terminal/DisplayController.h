@@ -13,10 +13,10 @@
 #include <terminal/DisplayCommonImpl.h>
 #include <terminal/SharedData.h>
 #include <terminal/DisplayStyleCollection.h>
-#include <terminal/AnsiControl.h>
+#include <platform/Posix/AnsiControl.h>
 #include <terminal/MouseEvent.h>
 #include <terminal/TermSize.h>
-#include <terminal/PosixTermSize.h>
+#include <terminal/TermSize.h>
 #include <terminal/GlobalCommandsImpl.h>
 #include <terminal/DrbdCommandsImpl.h>
 #include <terminal/MDspWaitMsg.h>
@@ -98,7 +98,7 @@ class DisplayController : public GenericDisplay, public DisplaySelector
     std::unique_ptr<DisplayCommonImpl> dsp_common_mgr;
     std::unique_ptr<SharedData> dsp_shared_mgr;
     std::unique_ptr<InputField> command_line_mgr;
-    std::unique_ptr<PosixTermSize> term_size_mgr;
+    std::unique_ptr<TermSize> term_size_mgr;
     std::unique_ptr<DisplayStyleCollection> dsp_styles_mgr;
     std::unique_ptr<AnsiControl> ansi_ctl_mgr;
     std::unique_ptr<SubProcessQueue> sub_proc_queue_mgr;
@@ -154,7 +154,8 @@ class DisplayController : public GenericDisplay, public DisplaySelector
 
     void display();
     void cond_refresh_display();
-    void terminal_size_changed_impl() noexcept;
+    // @throws std::bad_alloc
+    void terminal_size_changed_impl();
     void terminal_size_error();
     void switch_active_display(
         ModularDisplay* next_display,

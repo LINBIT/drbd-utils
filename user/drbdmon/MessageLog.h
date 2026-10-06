@@ -13,12 +13,6 @@
 #include <dsaext.h>
 #include <QTree.h>
 
-extern "C"
-{
-    #include <sys/time.h>
-    #include <time.h>
-}
-
 class MessageLog
 {
   public:
@@ -78,8 +72,6 @@ class MessageLog
     explicit MessageLog(const size_t entries);
     MessageLog(const MessageLog& orig) = delete;
     MessageLog& operator=(const MessageLog& orig) = delete;
-    MessageLog(MessageLog&& orig) = default;
-    MessageLog& operator=(MessageLog&& orig) = delete;
     virtual ~MessageLog() noexcept;
 
     virtual Queue::ValuesIterator iterator();
@@ -104,13 +96,10 @@ class MessageLog
     size_t capacity     {0};
     uint64_t next_id    {0};
 
-    struct timeval  utc_time;
-    struct tm       time_fields;
-
     std::unique_ptr<Queue>  msg_queue;
     std::unique_ptr<char[]> date_buffer;
 
-    MessageLogObserver*     observer;
+    MessageLogObserver*     observer	{nullptr};
 
     void clear_impl() noexcept;
     bool format_date() noexcept;

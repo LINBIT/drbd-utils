@@ -626,14 +626,7 @@ void MDspConfiguration::toggle_focus_delegation()
 void MDspConfiguration::opt_mouse_nav()
 {
     config->enable_mouse_nav = !config->enable_mouse_nav;
-    if (config->enable_mouse_nav)
-    {
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_MOUSE_ON.c_str());
-    }
-    else
-    {
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_MOUSE_OFF.c_str());
-    }
+    dsp_comp_hub.term_ctl->enableMouseNavigation(config->enable_mouse_nav);
 
     option_change_performed();
 }
@@ -912,14 +905,7 @@ void MDspConfiguration::apply_config()
     dsp_comp_hub.sub_proc_queue->set_discard_succeeded_tasks(config->discard_succ_tasks);
     dsp_comp_hub.dsp_shared->activate_tasks = !config->suspend_new_tasks;
 
-    if (config->enable_mouse_nav)
-    {
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_MOUSE_ON.c_str());
-    }
-    else
-    {
-        dsp_comp_hub.dsp_io->write_text(dsp_comp_hub.ansi_ctl->ANSI_MOUSE_OFF.c_str());
-    }
+    dsp_comp_hub.term_ctl->enableMouseNavigation(config->enable_mouse_nav);
 
     try
     {

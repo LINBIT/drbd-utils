@@ -1,0 +1,79 @@
+# Makefile for cross-compiling DRBDmon for Windows with the MinGW-w64 toolchain
+#
+# Run in this directory:
+#   make -f Makefile.mingw           Build DRBDmon.exe
+#   make -f Makefile.mingw clean     Remove the object files and DRBDmon.exe
+#
+# The object files are created in a separate directory, because the Linux build
+# creates object files with the same names (e.g., DrbdMon.o) in the source directories.
+
+TARGET   = DRBDmon.exe
+OBJDIR   = build-mingw
+
+CXX      = x86_64-w64-mingw32-g++
+CXXFLAGS = -std=c++11 -O2 -Wall -I. -I../shared -Icppdsaext/src
+# Generate dependency files, so that changing a header file rebuilds the object files that use it
+DEPFLAGS = -MMD -MP
+
+# Link the C++ runtime statically, so that DRBDmon.exe does not depend on the MinGW-w64 runtime DLLs
+LDFLAGS  = -static
+# shell32: SHGetKnownFolderPath, ole32: CoTaskMemFree, shlwapi: PathFileExistsW,
+# uuid: FOLDERID_LocalAppData
+LIBS     = -lshell32 -lole32 -lshlwapi -luuid
+
+SRCS = \
+	cppdsaext/src/dsaext.cpp cppdsaext/src/integerparse.cpp \
+	DrbdMon.cpp DrbdMonConsts.cpp MessageLog.cpp IntervalTimer.cpp SubProcessNotification.cpp \
+	MessageLogNotification.cpp \
+	objects/DrbdResource.cpp objects/DrbdRole.cpp objects/DrbdVolume.cpp objects/DrbdConnection.cpp \
+	objects/VolumesContainer.cpp objects/StateFlags.cpp platform/NT/EventsSourceSpawner.cpp \
+	objects/ResourceDirectory.cpp \
+	Args.cpp ConfigOption.cpp terminal/CharacterTable.cpp terminal/ColorTable.cpp terminal/MouseEvent.cpp \
+	terminal/DisplayConsts.cpp terminal/GlobalCommandConsts.cpp terminal/ComponentsHub.cpp platform/Posix/AnsiControl.cpp \
+	terminal/DisplayController.cpp terminal/DisplayIo.cpp terminal/ScreenBuffer.cpp terminal/DisplayStyleCollection.cpp \
+	terminal/DisplayCommonImpl.cpp terminal/SharedData.cpp \
+	terminal/ClickableCommand.cpp terminal/GlobalCommandsImpl.cpp terminal/DrbdCommandsImpl.cpp \
+	terminal/EscSeqCodes.cpp terminal/KeyCodes.cpp terminal/InputCharCodes.cpp \
+	terminal/MDspMainMenu.cpp terminal/MDspResources.cpp terminal/MDspVolumes.cpp terminal/MDspConnections.cpp \
+	terminal/MDspPeerVolumes.cpp terminal/MDspLogViewer.cpp terminal/MDspTaskQueue.cpp terminal/MDspTaskDetail.cpp \
+	terminal/MDspResourceActions.cpp terminal/MDspConnectionActions.cpp terminal/MDspVolumeActions.cpp \
+	terminal/MDspPeerVolumeActions.cpp \
+	terminal/MDspResourceDetail.cpp terminal/MDspVolumeDetail.cpp terminal/MDspConnectionDetail.cpp \
+	terminal/MDspPeerVolumeDetail.cpp terminal/resync_progress.cpp \
+	terminal/MDspBase.cpp terminal/MDspStdListBase.cpp terminal/MDspMenuBase.cpp terminal/MDspMessage.cpp \
+	terminal/InputField.cpp terminal/DisplayId.cpp terminal/DisplayIdMap.cpp terminal/MDspHelp.cpp \
+	terminal/MDspPgmInfo.cpp terminal/MDspHelpIndex.cpp terminal/MDspConfiguration.cpp terminal/MDspWaitMsg.cpp \
+	terminal/TextColumn.cpp terminal/HelpText.cpp terminal/DisplayUpdateEvent.cpp terminal/TerminalControl.cpp \
+	terminal/MDspSelectionFilter.cpp terminal/selection_filter.cpp terminal/MDspBulkActions.cpp \
+	terminal/MDspExportSelection.cpp terminal/MDspImportSelection.cpp terminal/MDspOverview.cpp \
+	subprocess/SubProcessQueue.cpp subprocess/SubProcess.cpp subprocess/CmdLine.cpp subprocess/DrbdCmdConsts.cpp \
+	subprocess/NT/SubProcessNt.cpp platform/NT/TerminalControlImpl.cpp platform/NT/InputKeyDecoder.cpp \
+	subprocess/ThreadQueue.cpp subprocess/NT/DrbdCmdPath.cpp \
+	platform/NT/SystemApiImpl.cpp platform/NT/EventsIo.cpp platform/NT/TermSizeImpl.cpp \
+	platform/NT/IntervalTimerImpl.cpp platform/NT/winnt_utils.cpp \
+	platform/NT/DisplayIoImpl.cpp \
+	configuration/CfgEntryStore.cpp configuration/CfgEntryBoolean.cpp configuration/CfgEntryIntegerTypes.cpp \
+	configuration/CfgEntry.cpp configuration/Configuration.cpp platform/IoException.cpp \
+	persistent_configuration.cpp \
+	StringTokenizer.cpp Once.cpp comparators.cpp exceptions.cpp integerfmt.cpp string_transformations.cpp \
+	string_matching.cpp environment_variables.cpp \
+	drbdmon_main.cpp
+
+# Object files are created in OBJDIR, in the same subdirectories as their source files
+OBJS = $(SRCS:%.cpp=$(OBJDIR)/%.o)
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
+
+$(OBJDIR)/%.o: %.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+clean:
+	rm -rf $(OBJDIR) $(TARGET)
+
+.PHONY: all clean
+
+-include $(OBJS:.o=.d)

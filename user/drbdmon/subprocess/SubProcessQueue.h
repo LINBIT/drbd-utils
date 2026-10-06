@@ -15,6 +15,8 @@
 #include <subprocess/ThreadQueue.h>
 #include <platform/SystemApi.h>
 
+class MessageLog;
+
 class SubProcessQueue
 {
   private:
@@ -148,6 +150,9 @@ class SubProcessQueue
     virtual Iterator finished_queue_offset_iterator(Entry* const start_entry);
 
     virtual void set_observer(SubProcessObserver* const new_observer);
+    // Sets the log that receives an entry for each task that fails, because its external program
+    // could not be executed
+    virtual void set_message_log(MessageLog* const new_log);
 
     virtual void change_sub_proc_concurrency(const size_t concurrency);
     virtual size_t get_current_sub_proc_concurrency();
@@ -223,6 +228,7 @@ class SubProcessQueue
     std::unique_ptr<EntryMapType>   map;
 
     SubProcessObserver*             observer    {nullptr};
+    MessageLog*                     msg_log     {nullptr};
 
     // Caller must hold queue_lock
     bool remove_entry_impl(Entry* const queue_entry);
@@ -231,6 +237,8 @@ class SubProcessQueue
     // Caller must hold queue_lock
     void schedule_threads();
     void invoke_thread(ThreadQueue::Node* const q_node);
+    // @throws std::bad_alloc
+    static void log_task_failure(MessageLog& task_log, const CmdLine& command, const std::string& error_msg);
     // Caller must hold queue_lock
     void increase_pool_size_impl(const bool defer_exc);
     // Caller must hold queue_lock

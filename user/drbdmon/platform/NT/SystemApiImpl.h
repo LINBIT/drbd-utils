@@ -10,8 +10,16 @@ class NtApi : public SystemApi
     NtApi();
     virtual ~NtApi() noexcept override;
 
+    virtual std::unique_ptr<EventsSource> create_events_source(MessageLog& msg_log) override;
+    virtual std::unique_ptr<CoreIo> create_core_io(EventsSource& evt_source) override;
     virtual std::unique_ptr<SubProcess> create_subprocess_handler(SubProcessObserver* const observer_ref) override;
     virtual std::unique_ptr<TerminalControl> create_terminal_control() override;
+    virtual std::unique_ptr<IntervalTimer> create_interval_timer(
+        MessageLog&         msg_log,
+        const std::uint16_t interval_msec
+    ) override;
+    virtual std::unique_ptr<TermSize> create_term_size_handler() override;
+    virtual std::unique_ptr<DisplayIo> create_display_io() override;
     virtual std::string get_config_file_path() override;
     virtual void prepare_save_config_file() override;
     virtual std::string file_name_for_path(const std::string path) const override;

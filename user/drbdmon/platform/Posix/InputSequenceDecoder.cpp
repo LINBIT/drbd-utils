@@ -1,4 +1,5 @@
-#include <terminal/Linux/InputSequenceDecoder.h>
+#include <platform/Posix/InputSequenceDecoder.h>
+
 #include <terminal/KeyCodes.h>
 #include <terminal/InputCharCodes.h>
 #include <terminal/EscSeqCodes.h>

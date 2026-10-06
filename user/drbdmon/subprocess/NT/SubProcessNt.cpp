@@ -1,4 +1,7 @@
 #include <subprocess/NT/SubProcessNt.h>
+#include <platform/NT/winnt_utils.h>
+#include <cstring>
+#include <system_error>
 
 std::atomic<uint64_t>   SubProcessNt::instance_id(0);
 
@@ -43,72 +46,121 @@ uint64_t SubProcessNt::get_pid() const noexcept
 
 void SubProcessNt::execute(const CmdLine& cmd)
 {
-    const uint64_t pipes_id = instance_id.fetch_add(1);
-    const DWORD this_proc_id = GetCurrentProcessId();
-
+    std::exception_ptr stored_exc;
+    bool spawned = false;
+    try
     {
-        std::string id_suffix;
-        id_suffix.reserve(40);
-        id_suffix.append(std::to_string(static_cast<unsigned long> (this_proc_id)));
-        id_suffix.append(".");
-        id_suffix.append(std::to_string(static_cast<unsigned long long> (pipes_id)));
+        const uint64_t pipes_id = instance_id.fetch_add(1);
+        const DWORD this_proc_id = GetCurrentProcessId();
 
-        std::string events_pipe_name;
-        events_pipe_name.reserve(80);
-        events_pipe_name.append("\\\\.\\pipe\\DRBDmon-subproc-out.");
-        events_pipe_name.append(id_suffix);
+        {
+            std::string id_suffix;
+            id_suffix.reserve(40);
+            id_suffix.append(std::to_string(static_cast<unsigned long> (this_proc_id)));
+            id_suffix.append(".");
+            id_suffix.append(std::to_string(static_cast<unsigned long long> (pipes_id)));
 
-        std::string errors_pipe_name;
-        errors_pipe_name.reserve(80);
-        errors_pipe_name.append("\\\\.\\pipe\\DRBDmon-subproc-err.");
-        errors_pipe_name.append(id_suffix);
+            std::string events_pipe_name;
+            events_pipe_name.reserve(80);
+            events_pipe_name.append("\\\\.\\pipe\\DRBDmon-subproc-out.");
+            events_pipe_name.append(id_suffix);
 
-        events_pipe = create_pipe(events_pipe_name);
-        errors_pipe = create_pipe(errors_pipe_name);
+            std::string errors_pipe_name;
+            errors_pipe_name.reserve(80);
+            errors_pipe_name.append("\\\\.\\pipe\\DRBDmon-subproc-err.");
+            errors_pipe_name.append(id_suffix);
 
-        events_writer = create_pipe_writer(events_pipe_name);
-        errors_writer = create_pipe_writer(errors_pipe_name);
+            events_pipe = create_pipe(events_pipe_name);
+            errors_pipe = create_pipe(errors_pipe_name);
+
+            events_writer = create_pipe_writer(events_pipe_name);
+            errors_writer = create_pipe_writer(errors_pipe_name);
+        }
+
+        // CreateIoCompletionPort() returns nullptr, not INVALID_HANDLE_VALUE, if it fails
+        io_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0);
+        if (io_port == nullptr)
+        {
+            // safe_close_handle() treats nullptr as an invalid handle, so io_port does not need to be reset
+            throw SubProcess::Exception("I/O Error: Completion port initialization failed");
+        }
+
+        // Without the association, read_subproc_output() would never receive the results of the read operations
+        if (CreateIoCompletionPort(events_pipe, io_port, events_key, 0) == nullptr ||
+            CreateIoCompletionPort(errors_pipe, io_port, errors_key, 0) == nullptr)
+        {
+            throw SubProcess::Exception("I/O Error: Pipe registration on the completion port failed");
+        }
+
+        spawned = spawn_process(cmd, events_writer, errors_writer) != INVALID_HANDLE_VALUE;
+
+        // The subprocess has its own copies of the writer handles
+        safe_close_handle(&events_writer);
+        safe_close_handle(&errors_writer);
+
+        if (spawned)
+        {
+            read_subproc_output();
+        }
+    }
+    catch (std::exception&)
+    {
+        stored_exc = std::current_exception();
     }
 
-    io_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0);
-    if (io_port == INVALID_HANDLE_VALUE)
-    {
-        throw SubProcess::Exception("I/O Error: Completion port initialization failed");
-    }
-
-    CreateIoCompletionPort(events_pipe, io_port, events_key, 0);
-    CreateIoCompletionPort(errors_pipe, io_port, errors_key, 0);
-
-    HANDLE spawned_proc_handle = spawn_process(cmd, events_writer, errors_writer);
+    // Close the handles on all paths, not only when the object is destroyed, because a task entry can remain
+    // in the queue of finished tasks for a long time.
+    // read_subproc_output() does not return or throw while read operations are outstanding, therefore, the pipes
+    // can be closed safely.
+    // If reading the subprocess' output failed, the subprocess may still be running. Closing the pipes
+    // before waiting for the subprocess to exit ensures that it can not block indefinitely on a full pipe.
     safe_close_handle(&events_writer);
     safe_close_handle(&errors_writer);
+    safe_close_handle(&events_pipe);
+    safe_close_handle(&errors_pipe);
 
-    if (spawned_proc_handle != INVALID_HANDLE_VALUE)
+    proc_lock.lock();
+    safe_close_handle(&io_port);
+    proc_lock.unlock();
+
+    if (spawned)
     {
-        read_subproc_output();
-        safe_close_handle(&io_port);
         await_subproc_exit();
     }
-    else
+
+    if (stored_exc != nullptr)
     {
-        safe_close_handle(&io_port);
+        std::rethrow_exception(stored_exc);
     }
 }
 
 void SubProcessNt::terminate(const bool force)
 {
     const int local_exit_status = exit_status.load();
+    // The thread that runs execute() closes proc_handle and io_port while holding proc_lock,
+    // therefore, the handles remain valid while they are used here
     proc_lock.lock();
-    const HANDLE local_proc_handle = proc_handle;
     enable_spawn = false;
-    proc_lock.unlock();
-
-    if (local_proc_handle != INVALID_HANDLE_VALUE && local_exit_status == SubProcess::EXIT_STATUS_NONE)
+    if (proc_handle != INVALID_HANDLE_VALUE && local_exit_status == SubProcess::EXIT_STATUS_NONE)
     {
         // Termination is always forced on NT, as there is no way to gracefully shut down
         // external command line or background processes
-        TerminateProcess(local_proc_handle, 1);
+        TerminateProcess(proc_handle, 1);
+
+        // Child processes of the terminated process may keep the pipes open indefinitely.
+        // Wake up read_subproc_output(), so that it stops waiting for more output.
+        //
+        // io_port must only be accessed if proc_handle is valid. execute() creates the completion port
+        // before it spawns the process, and spawn_process() sets proc_handle while holding proc_lock,
+        // which guarantees that a valid proc_handle seen here is accompanied by a valid io_port.
+        // execute() closes io_port while holding proc_lock, before proc_handle is closed,
+        // therefore, io_port must still be checked.
+        if (io_port != INVALID_HANDLE_VALUE)
+        {
+            PostQueuedCompletionStatus(io_port, 0, wakeup_key, nullptr);
+        }
     }
+    proc_lock.unlock();
 }
 
 HANDLE SubProcessNt::create_pipe(const std::string& pipe_name)
@@ -142,7 +194,7 @@ HANDLE SubProcessNt::create_pipe_writer(const std::string& pipe_name)
         0, // No shared access
         writer_sec_attr.get(),
         OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+        FILE_ATTRIBUTE_NORMAL,
         nullptr
     );
     if (writer_handle == INVALID_HANDLE_VALUE)
@@ -212,15 +264,47 @@ HANDLE SubProcessNt::spawn_process(const CmdLine& cmd, HANDLE events_writer, HAN
     PROCESS_INFORMATION* const cmd_proc_info = cmd_proc_info_mgr.get();
     ZeroMemory(cmd_proc_info, sizeof (*cmd_proc_info));
 
-    std::unique_ptr<STARTUPINFO> cmd_startup_info_mgr(new STARTUPINFO);
-    STARTUPINFO* const cmd_startup_info = cmd_startup_info_mgr.get();
+    // With bInheritHandles = TRUE, CreateProcessA() passes every inheritable handle of this process to
+    // the child process, including the pipe writer handles of other SubProcessNt instances that spawn
+    // processes concurrently, whose output streams would then not end before this child process exits.
+    // Restrict the inherited handles to the child process' standard I/O handles.
+    // The list of handles must remain valid until the attribute list is deleted, therefore, it must be
+    // declared before attr_list_mgr.
+    HANDLE inherit_handles[2];
+    DWORD inherit_count = 0;
+    inherit_handles[inherit_count] = events_writer;
+    ++inherit_count;
+    inherit_handles[inherit_count] = errors_writer;
+    ++inherit_count;
+
+    winnt::ProcThreadAttrList attr_list_mgr;
+    if (!attr_list_mgr.init(1))
+    {
+        throw SubProcess::Exception("Initialization of the process attribute list failed");
+    }
+    if (UpdateProcThreadAttribute(
+            attr_list_mgr.attr_list,
+            0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            inherit_handles,
+            inherit_count * sizeof (HANDLE),
+            nullptr,
+            nullptr
+        ) == 0)
+    {
+        throw SubProcess::Exception("Setting up the list of inherited handles failed");
+    }
+
+    std::unique_ptr<STARTUPINFOEXA> cmd_startup_info_mgr(new STARTUPINFOEXA);
+    STARTUPINFOEXA* const cmd_startup_info = cmd_startup_info_mgr.get();
     ZeroMemory(cmd_startup_info, sizeof (*cmd_startup_info));
 
-    cmd_startup_info->cb = sizeof (*cmd_startup_info);
-    cmd_startup_info->hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    cmd_startup_info->hStdOutput = events_writer;
-    cmd_startup_info->hStdError = errors_writer;
-    cmd_startup_info->dwFlags = STARTF_USESTDHANDLES;
+    cmd_startup_info->StartupInfo.cb = sizeof (*cmd_startup_info);
+    cmd_startup_info->StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+    cmd_startup_info->StartupInfo.hStdOutput = events_writer;
+    cmd_startup_info->StartupInfo.hStdError = errors_writer;
+    cmd_startup_info->StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    cmd_startup_info->lpAttributeList = attr_list_mgr.attr_list;
 
     std::string exec_path;
     CmdLine::StringList::ValuesIterator arg_iter = cmd.get_argument_iterator();
@@ -240,41 +324,63 @@ HANDLE SubProcessNt::spawn_process(const CmdLine& cmd, HANDLE events_writer, HAN
         append_escaped(*arg_value, command_line);
     }
 
-    const size_t command_line_buffer_length = command_line.length() + 1;
     std::unique_ptr<char[]> command_line_buffer = copy_to_buffer(command_line);
 
     BOOL rc = 0;
+    DWORD error_code = ERROR_SUCCESS;
     proc_lock.lock();
-    if (enable_spawn)
+    // enable_spawn is false if terminate() was called before the external program was started
+    const bool spawn_enabled = enable_spawn;
+    if (spawn_enabled)
     {
         rc = CreateProcessA(
-            exec_path.c_str(),
+            nullptr,
             command_line_buffer.get(),
             nullptr, // process SECURITY_ATTRIBUTES: default
             nullptr, // thread SECURITY_ATTRIBUTES: default
-            TRUE, // inherit handles
-            0, // creation flags
+            TRUE, // inherit handles, restricted to the handles in the attribute list
+            EXTENDED_STARTUPINFO_PRESENT, // creation flags
             env_custom.get(), // environment: inherited if nullptr
             nullptr, // default directory: inherited
-            cmd_startup_info,
+            &(cmd_startup_info->StartupInfo),
             cmd_proc_info
         );
+        if (rc == 0)
+        {
+            error_code = GetLastError();
+        }
+        else
+        {
+            safe_close_handle(&(cmd_proc_info->hThread));
+            proc_handle = cmd_proc_info->hProcess;
+            proc_id = cmd_proc_info->dwProcessId;
+        }
     }
-    if (rc == 0)
+    proc_lock.unlock();
+
+    if (rc != 0)
     {
-        proc_lock.unlock();
-        throw SubProcess::Exception("Execution of the external program failed");
+        if (observer != nullptr)
+        {
+            observer->notify_queue_changed();
+        }
+    }
+    else
+    if (spawn_enabled)
+    {
+        std::string error_msg("Execution of the external program failed: ");
+        if (!exec_path.empty())
+        {
+            error_msg += exec_path;
+            error_msg += ": ";
+        }
+        error_msg += std::system_category().message(static_cast<int> (error_code));
+        throw SubProcess::Exception(error_msg);
     }
     else
     {
-        safe_close_handle(&(cmd_proc_info->hThread));
-        proc_handle = cmd_proc_info->hProcess;
-        proc_id = cmd_proc_info->dwProcessId;
-    }
-    proc_lock.unlock();
-    if (observer != nullptr)
-    {
-        observer->notify_queue_changed();
+        exit_status.store(EXIT_STATUS_FAILED);
+        set_error_message(TERMINATED_BEFORE_START_MSG);
     }
 
     return proc_handle;
@@ -299,6 +405,15 @@ void SubProcessNt::read_subproc_output()
     submit_read_op(&events_pipe, events_io_state_ptr, events_read_buffer_ptr);
     submit_read_op(&errors_pipe, errors_io_state_ptr, errors_read_buffer_ptr);
 
+    // Set when terminate() wakes up this loop, or if storing the output failed. No more read operations are
+    // submitted afterwards.
+    bool stop_reading = false;
+    // Set if storing the output failed due to a memory allocation failure
+    bool out_of_memory = false;
+
+    // While a pipe's handle is valid, a read operation on that pipe is outstanding. That read operation
+    // uses the pipe's buffer and OVERLAPPED data structure, which are deallocated when this method returns,
+    // therefore, the loop must not end before the read operations on both pipes have completed.
     while (events_pipe != INVALID_HANDLE_VALUE || errors_pipe != INVALID_HANDLE_VALUE)
     {
         DWORD bytes_read = 0;
@@ -314,30 +429,53 @@ void SubProcessNt::read_subproc_output()
         if (port_rc != 0)
         {
             // I/O operation result dequeued
-            if (op_key == events_key)
+            if (op_key == events_key || op_key == errors_key)
             {
-                read_completion_handler(
-                    &events_pipe,
-                    events_read_buffer_ptr,
-                    op_io_state,
-                    &subproc_out,
-                    out_buffer_cap_idx,
-                    bytes_read,
-                    SUBPROC_OUT_MAX_SIZE
-                );
+                const bool is_events = op_key == events_key;
+                HANDLE* const op_pipe = is_events ? &events_pipe : &errors_pipe;
+                try
+                {
+                    read_completion_handler(
+                        op_pipe,
+                        is_events ? events_read_buffer_ptr : errors_read_buffer_ptr,
+                        op_io_state,
+                        is_events ? &subproc_out : &subproc_err,
+                        is_events ? out_buffer_cap_idx : err_buffer_cap_idx,
+                        bytes_read,
+                        is_events ? SUBPROC_OUT_MAX_SIZE : SUBPROC_ERR_MAX_SIZE,
+                        !stop_reading
+                    );
+                }
+                catch (std::bad_alloc&)
+                {
+                    // The exception must not leave this method before the outstanding read operations have
+                    // completed. read_completion_handler() did not submit another read operation on this pipe,
+                    // so it can be closed. Cancel the read operation on the other pipe, if any; this loop
+                    // continues until its result has been dequeued.
+                    out_of_memory = true;
+                    stop_reading = true;
+                    safe_close_handle(op_pipe);
+                    HANDLE* const other_pipe = is_events ? &errors_pipe : &events_pipe;
+                    if (*other_pipe != INVALID_HANDLE_VALUE)
+                    {
+                        CancelIoEx(*other_pipe, nullptr);
+                    }
+                }
             }
             else
-            if (op_key == errors_key)
+            if (op_key == wakeup_key && !stop_reading)
             {
-                read_completion_handler(
-                    &errors_pipe,
-                    errors_read_buffer_ptr,
-                    op_io_state,
-                    &subproc_err,
-                    err_buffer_cap_idx,
-                    bytes_read,
-                    SUBPROC_ERR_MAX_SIZE
-                );
+                // The process was terminated. Cancel the outstanding read operations. Their results are
+                // still dequeued by this loop, which closes each pipe once its read operation has completed.
+                stop_reading = true;
+                if (events_pipe != INVALID_HANDLE_VALUE)
+                {
+                    CancelIoEx(events_pipe, NULL);
+                }
+                if (errors_pipe != INVALID_HANDLE_VALUE)
+                {
+                    CancelIoEx(errors_pipe, NULL);
+                }
             }
         }
         else
@@ -373,6 +511,11 @@ void SubProcessNt::read_subproc_output()
             }
         }
     }
+
+    if (out_of_memory)
+    {
+        throw std::bad_alloc();
+    }
 }
 
 void SubProcessNt::submit_read_op(
@@ -381,17 +524,21 @@ void SubProcessNt::submit_read_op(
     char* const     op_read_buffer
 )
 {
-    ReadFile(
+    const BOOL result = ReadFile(
         *op_handle_ptr,
         op_read_buffer,
         READ_BUFFER_SIZE,
         nullptr,
         op_io_state
     );
-    const DWORD error_id = GetLastError();
-    if (error_id != ERROR_IO_PENDING)
+    if (result == 0)
     {
-        safe_close_handle(op_handle_ptr);
+        const DWORD error_id = GetLastError();
+        if (error_id != ERROR_IO_PENDING)
+        {
+            CancelIoEx(*op_handle_ptr, nullptr);
+            safe_close_handle(op_handle_ptr);
+        }
     }
 }
 
@@ -402,7 +549,8 @@ void SubProcessNt::read_completion_handler(
     std::string*    op_data,
     size_t&         dst_buffer_cap_idx,
     DWORD           bytes_read,
-    const size_t    max_length
+    const size_t    max_length,
+    const bool      resubmit_read
 )
 {
     if (bytes_read >= 1)
@@ -429,7 +577,15 @@ void SubProcessNt::read_completion_handler(
             }
             op_data->append(op_read_buffer, copy_length);
         }
-        submit_read_op(op_handle_ptr, op_io_state, op_read_buffer);
+
+        if (resubmit_read)
+        {
+            submit_read_op(op_handle_ptr, op_io_state, op_read_buffer);
+        }
+        else
+        {
+            safe_close_handle(op_handle_ptr);
+        }
     }
     else
     {
@@ -456,7 +612,15 @@ void SubProcessNt::await_subproc_exit()
             exit_status.store(EXIT_STATUS_FAILED);
         }
     }
+    else
+    {
+        exit_status.store(EXIT_STATUS_FAILED);
+    }
+
+    // terminate() uses proc_handle from another thread
+    proc_lock.lock();
     safe_close_handle(&proc_handle);
+    proc_lock.unlock();
 }
 
 void SubProcessNt::append_escaped(const std::string& src_text, std::string& dst_text)
@@ -499,7 +663,6 @@ void SubProcessNt::env_init_impl()
     {
         try
         {
-            size_t null_pos = ~static_cast<size_t> (0);
             size_t idx = 1;
             while (sys_env_block[idx - 1] != '\0' || sys_env_block[idx] != '\0')
             {
@@ -513,7 +676,7 @@ void SubProcessNt::env_init_impl()
                 env_base_size = idx;
                 env_base = std::unique_ptr<char[]> (new char[env_base_size]);
                 std::memcpy(
-                    static_cast<void*> (env_base),
+                    static_cast<void*> (env_base.get()),
                     static_cast<const void*> (sys_env_block),
                     env_base_size
                 );

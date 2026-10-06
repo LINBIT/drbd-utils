@@ -1,8 +1,8 @@
-#include <subprocess/EventsSourceSpawner.h>
+#include <platform/Posix/EventsSourceSpawner.h>
 #include <memory>
 #include <cstring>
 #include <thread>
-#include <utils.h>
+#include <platform/Posix/posix_utils.h>
 
 extern "C"
 {
@@ -13,6 +13,8 @@ extern "C"
     #include <sys/wait.h>
     #include <errno.h>
 }
+
+extern char** environ;
 
 const char* const EventsSourceSpawner::EVENTS_PROGRAM = "drbdsetup";
 const char* const EventsSourceSpawner::EVENTS_PROGRAM_ARGS[] =
@@ -67,8 +69,7 @@ EventsSourceSpawner::~EventsSourceSpawner()
         );
     }
 
-    int io_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
-    fcntl(STDIN_FILENO, F_SETFL, io_flags & ~O_NONBLOCK);
+    restore_stdin_nonblocking();
 }
 
 pid_t EventsSourceSpawner::get_process_id()
@@ -93,12 +94,20 @@ void EventsSourceSpawner::spawn_source(const std::string* const save_file_path_p
     posix::Pipe out_pipe_mgr(&out_pipe_fd);
     posix::Pipe err_pipe_mgr(&err_pipe_fd);
 
+    // Move the pipes' filedescriptors out of the range of the standard I/O
+    // filedescriptors and make them close-on-exec, so they do not leak into
+    // the events source process or into other concurrently spawned processes
+    prepare_pipe_fd(out_pipe_fd[posix::PIPE_READ_SIDE]);
+    prepare_pipe_fd(out_pipe_fd[posix::PIPE_WRITE_SIDE]);
+    prepare_pipe_fd(err_pipe_fd[posix::PIPE_READ_SIDE]);
+    prepare_pipe_fd(err_pipe_fd[posix::PIPE_WRITE_SIDE]);
+
     // Make the pipes' read end nonblocking
     set_nonblocking(out_pipe_fd[posix::PIPE_READ_SIDE]);
     set_nonblocking(err_pipe_fd[posix::PIPE_READ_SIDE]);
 
     // Make stdin nonblocking
-    set_nonblocking(STDIN_FILENO);
+    set_stdin_nonblocking();
 
     // Initialize the datastructures for posix_spawn())
     posix::SpawnFileActions pipe_init;
@@ -121,7 +130,9 @@ void EventsSourceSpawner::spawn_source(const std::string* const save_file_path_p
         spawn_args = std::unique_ptr<posix::SpawnArgs>(new posix::SpawnArgs(args));
     }
 
-    // Redirect stdout to the pipes write side
+    // Redirect stdout and stderr to the pipes write side
+    // dup2() clears FD_CLOEXEC on the target filedescriptor, the pipes' original
+    // filedescriptors are closed by FD_CLOEXEC when the program is executed
     checked_int_rc(
         posix_spawn_file_actions_adddup2(
             pipe_init.actions,
@@ -136,17 +147,14 @@ void EventsSourceSpawner::spawn_source(const std::string* const save_file_path_p
             STDERR_FILENO
         )
     );
-    // Close the read end of the pipes
+    // Do not share the terminal with the events source program
     checked_int_rc(
-        posix_spawn_file_actions_addclose(
+        posix_spawn_file_actions_addopen(
             pipe_init.actions,
-            out_pipe_fd[posix::PIPE_READ_SIDE]
-        )
-    );
-    checked_int_rc(
-        posix_spawn_file_actions_addclose(
-            pipe_init.actions,
-            err_pipe_fd[posix::PIPE_READ_SIDE]
+            STDIN_FILENO,
+            "/dev/null",
+            O_RDONLY,
+            0
         )
     );
 
@@ -159,7 +167,18 @@ void EventsSourceSpawner::spawn_source(const std::string* const save_file_path_p
     checked_int_rc(sigaddset(&mask, SIGWINCH));
     checked_int_rc(sigaddset(&mask, SIGCHLD));
     checked_int_rc(posix_spawnattr_setsigdefault(spawn_attr.attr, &mask));
-    checked_int_rc(posix_spawnattr_setflags(spawn_attr.attr, POSIX_SPAWN_SETSIGDEF));
+
+    // Unblock all signals, the signal mask is otherwise inherited from the current thread
+    sigset_t unblock_mask;
+    checked_int_rc(sigemptyset(&unblock_mask));
+    checked_int_rc(posix_spawnattr_setsigmask(spawn_attr.attr, &unblock_mask));
+
+    checked_int_rc(
+        posix_spawnattr_setflags(
+            spawn_attr.attr,
+            static_cast<short> (POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+        )
+    );
 
     // Attempt to spawn the events source program
     int spawn_rc = posix_spawnp(&spawned_pid, provider_pgm, pipe_init.actions, spawn_attr.attr,
@@ -224,11 +243,74 @@ void EventsSourceSpawner::terminate_child_process() noexcept
     }
 }
 
+// Moves the filedescriptor out of the range of the standard I/O filedescriptors
+// if necessary, and sets FD_CLOEXEC on the filedescriptor
+// @throws EventsSourceException
+void EventsSourceSpawner::prepare_pipe_fd(int& fd)
+{
+    if (fd <= STDERR_FILENO)
+    {
+        const int moved_fd = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
+        if (moved_fd == -1)
+        {
+            throw EventsSourceException();
+        }
+        posix::close_fd(fd);
+        fd = moved_fd;
+    }
+
+    const int fd_flags = fcntl(fd, F_GETFD);
+    if (fd_flags == -1 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) == -1)
+    {
+        throw EventsSourceException();
+    }
+}
+
 // Sets O_NONBLOCK on the specified filedescriptor
+// @throws EventsSourceException
 void EventsSourceSpawner::set_nonblocking(int fd)
 {
-    int io_flags = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, io_flags | O_NONBLOCK);
+    const int io_flags = fcntl(fd, F_GETFL, 0);
+    if (io_flags == -1 || fcntl(fd, F_SETFL, io_flags | O_NONBLOCK) == -1)
+    {
+        throw EventsSourceException();
+    }
+}
+
+// Sets O_NONBLOCK on stdin and saves the original flags for restore_stdin_nonblocking()
+void EventsSourceSpawner::set_stdin_nonblocking() noexcept
+{
+    const int io_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    if (io_flags != -1)
+    {
+        if (!stdin_flags_saved)
+        {
+            stdin_orig_flags = io_flags;
+            stdin_flags_saved = true;
+        }
+        if ((io_flags & O_NONBLOCK) == 0)
+        {
+            static_cast<void> (fcntl(STDIN_FILENO, F_SETFL, io_flags | O_NONBLOCK));
+        }
+    }
+}
+
+// Restores the original state of O_NONBLOCK on stdin
+void EventsSourceSpawner::restore_stdin_nonblocking() noexcept
+{
+    if (stdin_flags_saved)
+    {
+        const int io_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+        if (io_flags != -1)
+        {
+            const int restored_flags = (io_flags & ~O_NONBLOCK) | (stdin_orig_flags & O_NONBLOCK);
+            if (restored_flags != io_flags)
+            {
+                static_cast<void> (fcntl(STDIN_FILENO, F_SETFL, restored_flags));
+            }
+        }
+        stdin_flags_saved = false;
+    }
 }
 
 // Throws EventsSourceException if rc is not equal to 0

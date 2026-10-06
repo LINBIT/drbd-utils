@@ -17,15 +17,14 @@
 #include <objects/VolumesContainer.h>
 #include <StringTokenizer.h>
 #include <terminal/GenericDisplay.h>
-#include <subprocess/EventsSourceSpawner.h>
 #include <MessageLog.h>
 #include <Configurable.h>
 #include <Configurator.h>
 #include <comparators.h>
 #include <IntervalTimer.h>
 
-// FIXME: Move to system_api
-#include <platform/Linux/EventsIo.h>
+#include <CoreIo.h>
+#include <EventsSource.h>
 
 extern "C"
 {
@@ -152,14 +151,12 @@ class DrbdMon : public DrbdMonCore, public Configurable, public Configurator
 
     bool    shutdown_flag       {false};
     bool    have_initial_state  {false};
+    bool    initial_state_ovrd  {false};
     bool    timer_available     {false};
-    bool    timer_armed         {false};
 
     std::unique_ptr<Configurable*[]> configurables {nullptr};
 
     std::unique_ptr<IntervalTimer> interval_timer_mgr {nullptr};
-    struct timespec prev_timestamp {0, 0};
-    struct timespec cur_timestamp {0, 0};
     bool use_dflt_freq_lmt {true};
 
     // Loads the event_props map with the properties contained in tokens
@@ -181,17 +178,13 @@ class DrbdMon : public DrbdMonCore, public Configurable, public Configurator
 
     void disable_interval_timer() noexcept;
 
-    // @throws TimerException
-    inline bool is_interval_exceeded();
-
     inline void cond_display_update(GenericDisplay* const display);
-    inline void update_timestamp() noexcept;
 
     // Frees resources
     // @throws std::bad_alloc
     void cleanup(
         PropsMap*               event_props,
-        EventsIo*               events_io
+        CoreIo*                 events_io
     );
 };
 

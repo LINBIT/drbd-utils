@@ -36,15 +36,15 @@ class DisplayCommonImpl : public DisplayCommon
     ) const override;
     virtual uint32_t calculate_page_count(const uint32_t lines, const uint32_t lines_per_page) const override;
     virtual void page_navigation_cursor() const override;
-    virtual void display_selection_mode_label(const bool is_enabled) const;
+    virtual void display_selection_mode_label(const bool is_enabled) const override;
     virtual void display_problem_mode_label(const bool using_problem_mode) const override;
-    virtual problem_mode_type get_problem_mode() const noexcept;
-    virtual void toggle_problem_mode() noexcept;
+    virtual problem_mode_type get_problem_mode() const noexcept override;
+    virtual void toggle_problem_mode() noexcept override;
     virtual command_state_type command_line_key_pressed(
         const uint32_t  key,
         ModularDisplay& display
     ) const override;
-    virtual void activate_command_line() const;
+    virtual void activate_command_line() const override;
     virtual bool execute_command(ModularDisplay& display) const override;
     virtual void application_idle() const override;
     virtual void application_working() const override;

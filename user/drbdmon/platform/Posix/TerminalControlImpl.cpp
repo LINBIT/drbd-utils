@@ -1,4 +1,15 @@
-#include <terminal/Linux/TerminalControlImpl.h>
+#include <platform/Posix/TerminalControlImpl.h>
+#include <platform/Posix/AnsiControl.h>
+#include <thread>
+
+extern "C"
+{
+    #include <unistd.h>
+    #include <errno.h>
+}
+
+static constexpr std::chrono::milliseconds  WRITE_REPEAT_WAIT       {20};
+static constexpr std::uint32_t              MAX_WRITE_REPEAT_LOOP   {10};
 
 TerminalControlImpl::TerminalControlImpl()
 {
@@ -55,4 +66,36 @@ bool TerminalControlImpl::restore_terminal_impl() noexcept
         restored = (tcsetattr(STDIN_FILENO, TCSANOW, &orig_termios) == 0);
     }
     return !have_orig_termios || restored;
+}
+
+void TerminalControlImpl::enableMouseNavigation(const bool enable)
+{
+    const std::string& ctl_seq = enable ? AnsiControl::ANSI_MOUSE_ON : AnsiControl::ANSI_MOUSE_OFF;
+    size_t length = ctl_seq.length();
+
+    std::uint32_t loop_guard {0};
+    const char* const buffer = ctl_seq.c_str();
+    const char* pos = buffer;
+    ssize_t written = 0;
+    while (loop_guard < MAX_WRITE_REPEAT_LOOP && length > 0)
+    {
+        errno = 0;
+        written = write(STDOUT_FILENO, static_cast<const void*> (pos), length);
+        if (written > 0)
+        {
+            pos += written;
+            length -= written;
+        }
+        else
+        if (written == -1 && (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+        {
+            break;
+        }
+
+        if (written <= 0)
+        {
+            std::this_thread::sleep_for(WRITE_REPEAT_WAIT);
+        }
+        ++loop_guard;
+    }
 }

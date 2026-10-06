@@ -1,6 +1,5 @@
 #include <objects/DrbdVolume.h>
 #include <objects/DrbdConnection.h>
-#include <utils.h>
 #include <integerparse.h>
 
 const std::string DrbdVolume::PROP_KEY_VOL_NR      = "volume";

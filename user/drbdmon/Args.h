@@ -10,8 +10,6 @@ class Args
 
     Args(const Args& orig) = delete;
     Args& operator=(const Args& orig) = delete;
-    Args(Args&& orig) = default;
-    Args& operator=(Args&& orig) = default;
 
     virtual ~Args() noexcept;
 

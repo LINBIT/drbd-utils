@@ -2,6 +2,7 @@
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
+#include <system_error>
 #include <subprocess/Linux/SubProcessLx.h>
 
 extern "C"
@@ -107,20 +108,21 @@ void SubProcessLx::execute(const CmdLine& cmd)
 
     bool have_file_actions = false;
     bool have_spawn_attr = false;
+    bool spawned = false;
     try
     {
         throw_if_nonzero(
-            pipe(subproc_stdout_pipe),
+            pipe2(subproc_stdout_pipe, O_CLOEXEC),
             "Creation of the stdout pipe failed"
         );
 
         throw_if_nonzero(
-            pipe(subproc_stderr_pipe),
+            pipe2(subproc_stderr_pipe, O_CLOEXEC),
             "Creation of the stderr pipe failed"
         );
 
         throw_if_nonzero(
-            pipe(wakeup_pipe),
+            pipe2(wakeup_pipe, O_CLOEXEC),
             "Creation of the wakeup pipe failed"
         );
 
@@ -150,6 +152,37 @@ void SubProcessLx::execute(const CmdLine& cmd)
             "Initialization of the spawn_attr data structure failed"
         );
         have_spawn_attr = true;
+
+        // The calling thread blocks all signals (see SystemApi::pre_thread_invocation()), and the
+        // subprocess would inherit that signal mask. Unblock all signals in the subprocess.
+        sigset_t unblock_mask;
+        throw_if_nonzero(sigemptyset(&unblock_mask), "Initialization of the signal mask failed");
+        throw_if_nonzero(
+            posix_spawnattr_setsigmask(spawn_attr, &unblock_mask),
+            "Setting the signal mask failed"
+        );
+
+        // Reset signals that were ignored when DRBDmon was started, e.g. SIGHUP by nohup,
+        // to the default action, like EventsSourceSpawner does
+        sigset_t default_mask;
+        throw_if_nonzero(sigemptyset(&default_mask), "Initialization of the signal default mask failed");
+        throw_if_nonzero(sigaddset(&default_mask, SIGTERM), "Initialization of the signal default mask failed");
+        throw_if_nonzero(sigaddset(&default_mask, SIGHUP), "Initialization of the signal default mask failed");
+        throw_if_nonzero(sigaddset(&default_mask, SIGINT), "Initialization of the signal default mask failed");
+        throw_if_nonzero(sigaddset(&default_mask, SIGWINCH), "Initialization of the signal default mask failed");
+        throw_if_nonzero(sigaddset(&default_mask, SIGCHLD), "Initialization of the signal default mask failed");
+        throw_if_nonzero(
+            posix_spawnattr_setsigdefault(spawn_attr, &default_mask),
+            "Setting the signal default mask failed"
+        );
+
+        throw_if_nonzero(
+            posix_spawnattr_setflags(
+                spawn_attr,
+                static_cast<short> (POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
+            ),
+            "Setting the spawn_attr flags failed"
+        );
 
         throw_if_nonzero(
             posix_spawn_file_actions_adddup2(
@@ -195,21 +228,37 @@ void SubProcessLx::execute(const CmdLine& cmd)
             ),
             "Closing the wakeup pipe write end failed"
         );
+        throw_if_nonzero(
+            posix_spawn_file_actions_addclosefrom_np(
+                file_actions,
+                STDERR_FILENO + 1
+            ),
+            "Closing unrelated file descriptors failed"
+        );
 
         char** exec_args = sys_cmd_line->get_exec_args();
-        int spawn_rc = 1;
+        int spawn_rc = 0;
 
         // POSIX states that the environment is in fact effectively const in posix_spawn, and it's only passed
         // as char** rather than const char** for historic reasons
         char** proc_environ = env_custom_ptr == nullptr ? environ : const_cast<char**> (env_custom_ptr.get());
 
         proc_lock.lock();
-        if (enable_spawn)
+        // enable_spawn is false if terminate() was called before the external program was started
+        const bool spawn_enabled = enable_spawn;
+        if (spawn_enabled)
         {
             spawn_rc = posix_spawn(&subproc_id, exec_args[0], file_actions, spawn_attr, exec_args, proc_environ);
+            spawned = spawn_rc == 0;
+            if (!spawned)
+            {
+                // The process ID is unspecified if posix_spawn() fails, and must not be used by terminate()
+                subproc_id = -1;
+            }
         }
         proc_lock.unlock();
-        if (spawn_rc == 0)
+
+        if (spawned)
         {
             close_fd(subproc_stdout_pipe[PIPE_WRITE]);
             close_fd(subproc_stderr_pipe[PIPE_WRITE]);
@@ -220,39 +269,51 @@ void SubProcessLx::execute(const CmdLine& cmd)
             }
 
             read_subproc_output();
-
-            int local_exit_status = -1;
-            int wait_result = -1;
-            do
+        }
+        else
+        if (spawn_enabled)
+        {
+            std::string error_msg("Execution of the external program failed: ");
+            if (exec_args[0] != nullptr)
             {
-                errno = 0;
-                wait_result = waitpid(subproc_id, &local_exit_status, 0);
-                if (wait_result > 0)
-                {
-                    const int subproc_exit_status = WEXITSTATUS(local_exit_status);
-                    exit_status.store(subproc_exit_status);
-                }
+                error_msg += exec_args[0];
+                error_msg += ": ";
             }
-            while ((wait_result == -1 && errno == EINTR) ||
-                   (wait_result >= 0 && WIFEXITED(local_exit_status) == 0 && WIFSIGNALED(local_exit_status) == 0));
-            // The Linux docs say these macros "return true" if their defined condition is met,
-            // but that seems to be inaccurate.
-            // The Open Group Base Specification (IEEE Std 1003.1-2017) says they "return non-zero".
-            if (wait_result <= 0)
-            {
-                exit_status.store(EXIT_STATUS_FAILED);
-            }
-
-            close_fd(subproc_stdout_pipe[PIPE_READ]);
-            close_fd(subproc_stderr_pipe[PIPE_READ]);
-            close_fd(wakeup_pipe[PIPE_READ]);
-            close_fd(wakeup_pipe[PIPE_WRITE]);
+            error_msg += std::generic_category().message(spawn_rc);
+            throw SubProcess::Exception(error_msg);
+        }
+        else
+        {
+            exit_status.store(EXIT_STATUS_FAILED);
+            set_error_message(TERMINATED_BEFORE_START_MSG);
         }
     }
     catch (std::exception& exc)
     {
         stored_exc = std::current_exception();
     }
+
+    // Close the pipes on all paths, not only when the object is destroyed, because a task entry can remain
+    // in the queue of finished tasks for a long time.
+    // If reading the subprocess' output failed, the subprocess may still be running. Closing the read ends
+    // of the pipes before waiting for the subprocess to exit ensures that it can not block indefinitely
+    // on a full pipe.
+    close_fd(poll_fd);
+    close_fd(subproc_stdout_pipe[PIPE_READ]);
+    close_fd(subproc_stdout_pipe[PIPE_WRITE]);
+    close_fd(subproc_stderr_pipe[PIPE_READ]);
+    close_fd(subproc_stderr_pipe[PIPE_WRITE]);
+
+    if (spawned)
+    {
+        await_subproc_exit();
+    }
+
+    // terminate() uses the wakeup pipe from another thread
+    proc_lock.lock();
+    close_fd(wakeup_pipe[PIPE_READ]);
+    close_fd(wakeup_pipe[PIPE_WRITE]);
+    proc_lock.unlock();
 
     if (have_file_actions)
     {
@@ -271,24 +332,60 @@ void SubProcessLx::execute(const CmdLine& cmd)
 
 void SubProcessLx::terminate(const bool force)
 {
-    // Load/store of exit status and process ID races with the thread that executes the external process.
-    const int local_exit_status = exit_status.load();
+    // execute() closes the wakeup pipe while holding proc_lock, therefore, its file descriptor
+    // remains valid while it is used here.
+    // The thread that executes the external process stores the exit status after the process has been reaped,
+    // therefore, the exit status check still races with that thread.
     proc_lock.lock();
-    const pid_t local_pid = subproc_id;
     enable_spawn = false;
-    proc_lock.unlock();
-
-    if (local_pid != -1 && local_exit_status == SubProcess::EXIT_STATUS_NONE)
+    if (subproc_id != -1 && exit_status.load() == SubProcess::EXIT_STATUS_NONE)
     {
-        kill(local_pid, (force ? SIGKILL : SIGTERM));
-        const char wakeup_char = 0;
-        ssize_t write_count = 0;
-        do
+        kill(subproc_id, (force ? SIGKILL : SIGTERM));
+        if (wakeup_pipe[PIPE_WRITE] != -1)
         {
-            errno = 0;
-            write_count = write(wakeup_pipe[PIPE_WRITE], &wakeup_char, 1);
+            const char wakeup_char = 0;
+            ssize_t write_count = 0;
+            do
+            {
+                errno = 0;
+                write_count = write(wakeup_pipe[PIPE_WRITE], &wakeup_char, 1);
+            }
+            while (write_count == -1 && errno == EINTR);
         }
-        while (write_count == -1 && errno == EINTR);
+    }
+    proc_lock.unlock();
+}
+
+void SubProcessLx::await_subproc_exit() noexcept
+{
+    int local_exit_status = -1;
+    int wait_result = -1;
+    do
+    {
+        errno = 0;
+        wait_result = waitpid(subproc_id, &local_exit_status, 0);
+        if (wait_result > 0)
+        {
+            if (WIFEXITED(local_exit_status) != 0)
+            {
+                exit_status.store(WEXITSTATUS(local_exit_status));
+            }
+            else
+            if (WIFSIGNALED(local_exit_status) != 0)
+            {
+                // Terminated by a signal, reported as 128 + signal number, like shells do
+                exit_status.store(128 + WTERMSIG(local_exit_status));
+            }
+        }
+    }
+    while ((wait_result == -1 && errno == EINTR) ||
+           (wait_result >= 0 && WIFEXITED(local_exit_status) == 0 && WIFSIGNALED(local_exit_status) == 0));
+    // The Linux docs say these macros "return true" if their defined condition is met,
+    // but that seems to be inaccurate.
+    // The Open Group Base Specification (IEEE Std 1003.1-2017) says they "return non-zero".
+    if (wait_result <= 0)
+    {
+        exit_status.store(EXIT_STATUS_FAILED);
     }
 }
 
@@ -365,7 +462,9 @@ void SubProcessLx::read_subproc_output()
                                             subproc_out, out_buffer_cap_idx, SUBPROC_OUT_MAX_SIZE);
                         }
 
-                        if ((fired_events_ptr[idx].events & (EPOLLERR | EPOLLHUP)) != 0)
+                        // I/O error or hangup (pipe closed) and no data left
+                        if (((fired_events_ptr[idx].events & EPOLLERR) != 0) ||
+                            ((fired_events_ptr[idx].events & (EPOLLHUP | EPOLLIN)) == EPOLLHUP))
                         {
                             epoll_ctl(poll_fd, EPOLL_CTL_DEL, subproc_stdout_pipe[PIPE_READ], nullptr);
                             close_fd(subproc_stdout_pipe[PIPE_READ]);
@@ -380,7 +479,9 @@ void SubProcessLx::read_subproc_output()
                                             subproc_err, err_buffer_cap_idx, SUBPROC_ERR_MAX_SIZE);
                         }
 
-                        if ((fired_events_ptr[idx].events & (EPOLLERR | EPOLLHUP)) != 0)
+                        // // I/O error or hangup (pipe closed) and no data left
+                        if (((fired_events_ptr[idx].events & EPOLLERR) != 0) ||
+                            ((fired_events_ptr[idx].events & (EPOLLHUP | EPOLLIN)) == EPOLLHUP))
                         {
                             epoll_ctl(poll_fd, EPOLL_CTL_DEL, subproc_stderr_pipe[PIPE_READ], nullptr);
                             close_fd(subproc_stderr_pipe[PIPE_READ]);
@@ -448,7 +549,7 @@ void SubProcessLx::read_subproc_fd(
         }
     }
     else
-    if (read_count == 0 || errno != EINTR)
+    if (read_count == 0 || (errno != EINTR && errno != EAGAIN))
     {
         epoll_ctl(poll_fd, EPOLL_CTL_DEL, subproc_fd, nullptr);
         close_fd(subproc_fd);
@@ -523,13 +624,16 @@ char** SubProcessLx::SysExecArgs::get_exec_args() noexcept
 
 void SubProcessLx::SysExecArgs::cleanup() noexcept
 {
-    for (size_t arg_idx = 0; arg_idx < arg_count; ++arg_idx)
+    if (arg_array_mgr != nullptr)
     {
-        char* cur_arg = arg_array_mgr[arg_idx];
-        if (cur_arg != nullptr)
+        for (size_t arg_idx = 0; arg_idx < arg_count; ++arg_idx)
         {
-            delete[] cur_arg;
-            cur_arg = nullptr;
+            char* cur_arg = arg_array_mgr[arg_idx];
+            if (cur_arg != nullptr)
+            {
+                delete[] cur_arg;
+                cur_arg = nullptr;
+            }
         }
     }
 }

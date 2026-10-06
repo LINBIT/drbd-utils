@@ -11,12 +11,6 @@ class ConfigOption
 {
   public:
     ConfigOption(bool make_flag, const std::string& key_ref);
-
-    ConfigOption(const ConfigOption& orig) = delete;
-    ConfigOption& operator=(const ConfigOption& orig) = delete;
-    ConfigOption(ConfigOption&& orig) = default;
-    ConfigOption& operator=(ConfigOption&& orig) = default;
-
     virtual ~ConfigOption() noexcept;
 
     const bool is_flag;

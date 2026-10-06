@@ -2,6 +2,7 @@
 #define COREIO_H
 
 #include <default_types.h>
+#include <IntervalTimer.h>
 #include <terminal/MouseEvent.h>
 
 class CoreIo
@@ -10,17 +11,17 @@ class CoreIo
     enum class event : uint32_t
     {
         NONE            = 0,
-        EVENT_LINE      = 1,
-        SIGNAL          = 2,
-        STDIN           = 3,
-        WAKEUP          = 4
+        EVENT_LINE,
+        SIGNAL,
+        STDIN,
+        WAKEUP,
+        TIMEOUT
     };
 
     enum class signal_type : uint32_t
     {
         SIGNAL_GENERIC      = 0,
         SIGNAL_EXIT,
-        SIGNAL_TIMER,
         SIGNAL_CHILD_PROC,
         SIGNAL_WINDOW_SIZE,
         SIGNAL_DEBUG
@@ -31,7 +32,9 @@ class CoreIo
     }
 
     // @throws std::bad_alloc, EventsIoException
-    virtual event wait_event() = 0;
+    virtual event wait_event(IntervalTimer& iv_timer) = 0;
+
+    virtual void wakeup_wait() noexcept = 0;
 
     // Returns the current event line
     // @throws std::bad_alloc, EventsIoException

@@ -8,6 +8,9 @@ const size_t    SubProcess::READ_BUFFER_SIZE        = 1UL << 13; // 8 kiB
 const int       SubProcess::EXIT_STATUS_NONE        = -1;
 const int       SubProcess::EXIT_STATUS_FAILED      = -2;
 
+const char* const   SubProcess::TERMINATED_BEFORE_START_MSG =
+    "The task was terminated before the external program was started";
+
 SubProcess::SubProcess():
     exit_status(EXIT_STATUS_NONE)
 {
@@ -32,6 +35,12 @@ const std::string& SubProcess::get_stderr_output() const noexcept
     return subproc_err;
 }
 
+void SubProcess::set_failed() noexcept
+{
+    exit_status.store(EXIT_STATUS_FAILED);
+}
+
+// @throws std::bad_alloc
 void SubProcess::set_error_message(const std::string& msg)
 {
     exc_msg = msg;

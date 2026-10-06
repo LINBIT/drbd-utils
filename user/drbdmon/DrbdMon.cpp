@@ -15,7 +15,6 @@ extern "C"
 // https://github.com/raltnoeder/cppdsaext
 #include <dsaext.h>
 #include <integerparse.h>
-#include <utils.h>
 #include <comparators.h>
 #include <DrbdMon.h>
 #include <DrbdMonConsts.h>
@@ -96,9 +95,10 @@ SystemApi& DrbdMon::get_system_api() const noexcept
 void DrbdMon::run()
 {
     std::unique_ptr<PropsMap>               event_props;
-    std::unique_ptr<EventsSourceSpawner>    events_source;
-    std::unique_ptr<EventsIo>               events_io;
+    std::unique_ptr<EventsSource>           events_source;
+    std::unique_ptr<CoreIo>                 events_io;
     std::unique_ptr<MessageLogNotification> msg_log_notifier;
+    std::unique_ptr<MessageLogNotification> dbg_log_notifier;
     std::unique_ptr<SubProcessNotification> sub_proc_notifier;
     std::unique_ptr<GenericDisplay>         display;
 
@@ -108,11 +108,8 @@ void DrbdMon::run()
         {
             // Interval timer initialization
             // Must be constructed before configuring the Configurable instances
-            interval_timer_mgr = std::unique_ptr<IntervalTimer>(
-                new IntervalTimer(log, bounds<uint16_t>(0, config.dsp_interval, MAX_INTERVAL))
-            );
+            interval_timer_mgr = mon_env.sys_api->create_interval_timer(log, config.dsp_interval);
             timer_available = config.dsp_interval != 0;
-            timer_armed = false;
 
             configurables = std::unique_ptr<Configurable*[]>(new Configurable*[2]);
             configurables[0] = dynamic_cast<Configurable*> (this);
@@ -121,16 +118,20 @@ void DrbdMon::run()
 
             event_props   = std::unique_ptr<PropsMap>(new PropsMap(&comparators::compare_string));
 
-            events_source = std::unique_ptr<EventsSourceSpawner>(new EventsSourceSpawner(log));
+            events_source = mon_env.sys_api->create_events_source(log);
 
             events_source->spawn_source(&(mon_env.events_file_path));
-            events_io = std::unique_ptr<EventsIo>(
-                new EventsIo(events_source->get_events_out_fd(), events_source->get_events_err_fd())
-            );
+            events_io = mon_env.sys_api->create_core_io(*events_source);
 
             msg_log_notifier = std::unique_ptr<MessageLogNotification>(
                 new MessageLogNotification(log, dynamic_cast<EventsIoWakeup*> (events_io.get()))
             );
+            log.set_observer(msg_log_notifier.get());
+
+            dbg_log_notifier = std::unique_ptr<MessageLogNotification>(
+            	new MessageLogNotification(debug_log, dynamic_cast<EventsIoWakeup*> (events_io.get()))
+            );
+            debug_log.set_observer(dbg_log_notifier.get());
 
             sub_proc_notifier = std::unique_ptr<SubProcessNotification>(
                 new SubProcessNotification(dynamic_cast<EventsIoWakeup*> (events_io.get()))
@@ -168,10 +169,10 @@ void DrbdMon::run()
 
             while (!shutdown_flag)
             {
-                EventsIo::event event_id = events_io->wait_event();
+                CoreIo::event event_id = events_io->wait_event(*interval_timer_mgr);
                 switch (event_id)
                 {
-                    case EventsIo::event::EVENT_LINE:
+                    case CoreIo::event::EVENT_LINE:
                     {
                         std::string* event_line = events_io->get_event_line();
                         if (event_line != nullptr)
@@ -183,7 +184,7 @@ void DrbdMon::run()
                                 events_io->free_event_line();
                                 clear_event_props(*event_props);
                                 event_line = events_io->get_event_line();
-                                if (have_initial_state)
+                                if (have_initial_state || initial_state_ovrd)
                                 {
                                     if (update_counter >= MAX_EVENT_BUNDLE)
                                     {
@@ -209,7 +210,7 @@ void DrbdMon::run()
                             std::string debug_info("EventsIo::get_event_line() returned nullptr");
                             throw EventMessageException(nullptr, &debug_info, nullptr);
                         }
-                        if (have_initial_state)
+                        if (have_initial_state || initial_state_ovrd)
                         {
                             if (timer_available)
                             {
@@ -222,7 +223,7 @@ void DrbdMon::run()
                         }
                         break;
                     }
-                    case EventsIo::event::SIGNAL:
+                    case CoreIo::event::SIGNAL:
                     {
                         CoreIo::signal_type signal_id = events_io->get_signal();
                         switch (signal_id)
@@ -252,13 +253,6 @@ void DrbdMon::run()
                                 shutdown_flag = true;
                                 break;
                             }
-                            case CoreIo::signal_type::SIGNAL_TIMER:
-                            {
-                                display->notify_drbd_changed();
-                                update_timestamp();
-                                timer_armed = false;
-                                break;
-                            }
                             case CoreIo::signal_type::SIGNAL_GENERIC:
                                 // fall-through
                             default:
@@ -269,14 +263,14 @@ void DrbdMon::run()
                         }
                         break;
                     }
-                    case EventsIo::event::STDIN:
+                    case CoreIo::event::STDIN:
                     {
                         const uint32_t key = events_io->get_key_pressed();
                         if (key != KeyCodes::NONE)
                         {
-                            if (!have_initial_state)
+                            if (!have_initial_state && !initial_state_ovrd && key != KeyCodes::MOUSE_EVENT)
                             {
-                                have_initial_state = true;
+                                initial_state_ovrd = true;
                                 display->exit_initial_display();
                             }
 
@@ -292,7 +286,7 @@ void DrbdMon::run()
                         }
                         break;
                     }
-                    case EventsIo::event::WAKEUP:
+                    case CoreIo::event::WAKEUP:
                     {
                         // Wakeup signal
                         // Check data shared between threads for changes
@@ -308,14 +302,28 @@ void DrbdMon::run()
                             display->notify_task_queue_changed();
                         }
 
-                        if (msg_log_notifier->query_log_changed())
+                        const bool log_changed = msg_log_notifier->query_log_changed();
+                        const bool dbg_log_changed = dbg_log_notifier->query_log_changed();
+                        if (log_changed || dbg_log_changed)
                         {
                             display->notify_message_log_changed();
                         }
 
                         break;
                     }
-                    case EventsIo::event::NONE:
+                    case CoreIo::event::TIMEOUT:
+                    {
+                        if (interval_timer_mgr->is_armed())
+                        {
+                            cond_display_update(display.get());
+                        }
+                        else
+                        {
+                            display->notify_drbd_changed();
+                        }
+                        break;
+                    }
+                    case CoreIo::event::NONE:
                     {
                         // Not supposed to happen
                         // fall-through
@@ -752,7 +760,7 @@ void DrbdMon::clear_event_props(PropsMap& event_props)
 // @throws std::bad_alloc
 void DrbdMon::cleanup(
     PropsMap*               event_props,
-    EventsIo*               events_io
+    CoreIo*                 events_io
 )
 {
     if (event_props != nullptr)
@@ -1020,61 +1028,39 @@ void DrbdMon::disable_interval_timer() noexcept
     // If the timer failed, disable limited frequency display updates
     // and update the display immediately
     timer_available = false;
-    timer_armed = false;
+    interval_timer_mgr->cancel_arm_timer();
     log.add_entry(
         MessageLog::log_level::ALERT,
         "System timer failed, display update frequency limiting has been disabled"
     );
 }
 
-// @throws TimerException
-inline bool DrbdMon::is_interval_exceeded()
-{
-    if (clock_gettime(CLOCK_MONOTONIC, &cur_timestamp) != 0)
-    {
-        throw TimerException();
-    }
-    time_t secs_diff = (cur_timestamp.tv_sec - prev_timestamp.tv_sec);
-    long nanosecs_diff = (cur_timestamp.tv_nsec - prev_timestamp.tv_nsec);
-
-    struct timespec interval = interval_timer_mgr->get_interval();
-    bool exceeded = (
-        secs_diff > interval.tv_sec ||
-        (secs_diff == interval.tv_sec && nanosecs_diff >= interval.tv_nsec)
-    );
-    return exceeded;
-}
-
+// If the last display update is longer ago than the display interval, update the display
+// and the update time, otherwise, suppress the display update and arm the timer, so
+// that the event loop times out if no more events are triggered, and the display can be
+// updated when the interval times out.
 inline void DrbdMon::cond_display_update(GenericDisplay* const display_ptr)
 {
     try
     {
-        if (!timer_armed)
+        if (interval_timer_mgr->is_timed_out())
         {
-            if (is_interval_exceeded())
-            {
-                display_ptr->notify_drbd_changed();
-                prev_timestamp = cur_timestamp;
-            }
-            else
-            {
-                interval_timer_mgr->arm_timer();
-                timer_armed = true;
-            }
+            // Display update after exceeding the display interval
+            display_ptr->notify_drbd_changed();
+            interval_timer_mgr->update_timer();
+            interval_timer_mgr->cancel_arm_timer();
+        }
+        else
+        {
+            // Display update within display interval suppressed,
+            // arm the event loop timeout
+            interval_timer_mgr->arm_timer();
         }
     }
     catch (TimerException&)
     {
         disable_interval_timer();
         display_ptr->notify_drbd_changed();
-    }
-}
-
-inline void DrbdMon::update_timestamp() noexcept
-{
-    if (clock_gettime(CLOCK_MONOTONIC, &prev_timestamp) != 0)
-    {
-        disable_interval_timer();
     }
 }
 

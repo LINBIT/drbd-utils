@@ -1,10 +1,11 @@
-#ifndef UTILS_H
-#define	UTILS_H
+#ifndef POSIX_UTILS_H
+#define	POSIX_UTILS_H
 
 #include <default_types.h>
 #include <string>
 #include <cstdlib>
 #include <stdexcept>
+#include <memory>
 
 #include <exceptions.h>
 
@@ -19,6 +20,9 @@ namespace posix
     extern const size_t PIPE_WRITE_SIDE;
 
     void close_fd(int& fd) noexcept;
+
+    // Unblocks the signals that terminate the program by default (SIGTERM, SIGINT, SIGHUP)
+    void unblock_exit_signals() noexcept;
 
     class SpawnFileActions
     {
@@ -86,4 +90,4 @@ namespace posix
     };
 }
 
-#endif	/* UTILS_H */
+#endif	/* POSIX_UTILS_H */

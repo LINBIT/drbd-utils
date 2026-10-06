@@ -1,5 +1,6 @@
 #include <comparators.h>
 #include <subprocess/SubProcessQueue.h>
+#include <MessageLog.h>
 #include <bounds.h>
 #include <exception>
 #include <system_error>
@@ -354,6 +355,13 @@ void SubProcessQueue::set_observer(SubProcessObserver* const new_observer)
     observer = new_observer;
 }
 
+void SubProcessQueue::set_message_log(MessageLog* const new_log)
+{
+    std::unique_lock<std::mutex> lock(queue_lock);
+
+    msg_log = new_log;
+}
+
 // @throws std::bad_alloc, SubProcess::Exception
 void SubProcessQueue::change_sub_proc_concurrency(const size_t concurrency)
 {
@@ -561,25 +569,55 @@ void SubProcessQueue::invoke_thread(ThreadQueue::Node* const q_node)
 
             if (selected_entry->process_mgr != nullptr)
             {
+                SubProcess* const process = selected_entry->process_mgr.get();
+                const CmdLine& command = *(selected_entry->command_mgr);
+                MessageLog* const task_log = msg_log;
+
                 lock.unlock();
 
+                bool log_failure = false;
                 try
                 {
-                    selected_entry->process_mgr->execute(*(selected_entry->command_mgr));
+                    process->execute(command);
                 }
-                catch (std::bad_alloc& exc)
+                catch (std::bad_alloc&)
                 {
+                    process->set_failed();
                     stored_exc = std::current_exception();
                 }
-                catch (SubProcess::Exception& exc)
+                catch (std::exception& exc)
                 {
+                    // SubProcess::Exception, or any other exception, which must not leave this thread
+                    // without holding queue_lock
+                    process->set_failed();
                     try
                     {
-                        selected_entry->process_mgr->set_error_message(exc.get_error_message());
+                        process->set_error_message(exc.what());
+                        log_failure = task_log != nullptr;
                     }
                     catch (std::bad_alloc&)
                     {
                         stored_exc = std::current_exception();
+                    }
+                }
+
+                // The log is updated without holding queue_lock, so that its lock is never acquired
+                // while holding queue_lock.
+		// The sub process entry cannot disappear while this is done, because it is still in the
+		// active queue, and the only thread that is allowed to move it somewhere else it this one.
+                if (log_failure)
+                {
+                    try
+                    {
+                        log_task_failure(*task_log, command, process->get_error_message());
+                    }
+                    catch (std::bad_alloc&)
+                    {
+                        stored_exc = std::current_exception();
+                    }
+                    catch (std::exception&)
+                    {
+                        // Not supposed to happen; the task remains marked as failed
                     }
                 }
 
@@ -640,6 +678,25 @@ void SubProcessQueue::invoke_thread(ThreadQueue::Node* const q_node)
             observer->notify_out_of_memory();
         }
     }
+}
+
+// @throws std::bad_alloc
+void SubProcessQueue::log_task_failure(MessageLog& task_log, const CmdLine& command, const std::string& error_msg)
+{
+    std::string log_msg("Task failed");
+    const std::string& description = command.get_description();
+    if (!description.empty())
+    {
+        log_msg += " (";
+        log_msg += description;
+        log_msg += ")";
+    }
+    if (!error_msg.empty())
+    {
+        log_msg += ": ";
+        log_msg += error_msg;
+    }
+    task_log.add_entry(MessageLog::log_level::ALERT, log_msg);
 }
 
 SubProcessQueue::Entry::Entry(const uint64_t entry_id)

@@ -41,6 +41,12 @@ void MDspPgmInfo::display_content()
     info_text.append("\n");
     info_text.append("Build source: ");
     info_text.append(DrbdMonConsts::BUILD_HASH);
+    info_text.append("\n");
+    info_text.append("Build platform: ");
+    info_text.append(system_api::get_build_platform());
+    info_text.append("\n");
+    info_text.append("Kernel: ");
+    info_text.append(system_api::get_kernel_info());
     info_text.append("\x1B\xFF");
     info_text.append("\n\n");
 

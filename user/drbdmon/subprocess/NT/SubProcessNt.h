@@ -16,7 +16,9 @@
 
 extern "C"
 {
-    #define NOMINMAX
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
     #include <windows.h>
     #include <processthreadsapi.h>
     #include <synchapi.h>
@@ -66,6 +68,8 @@ class SubProcessNt : public SubProcess
 
     ULONG_PTR events_key    {1};
     ULONG_PTR errors_key    {2};
+    // Posted to the completion port by terminate()
+    ULONG_PTR wakeup_key    {3};
 
     size_t  out_buffer_cap_idx  = 0;
     size_t  err_buffer_cap_idx  = 0;
@@ -86,7 +90,8 @@ class SubProcessNt : public SubProcess
         std::string*    op_data,
         size_t&         dst_buffer_cap_idx,
         DWORD           bytes_read,
-        const size_t    max_length
+        const size_t    max_length,
+        const bool      resubmit_read
     );
     void await_subproc_exit();
 

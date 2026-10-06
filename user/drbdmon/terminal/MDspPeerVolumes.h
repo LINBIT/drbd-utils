@@ -30,7 +30,7 @@ class MDspPeerVolumes : public MDspStdListBase
     virtual bool mouse_action(MouseEvent& mouse) override;
 
     virtual bool execute_custom_command(const std::string& command, StringTokenizer& tokenizer) override;
-    virtual void clear_selection();
+    virtual void clear_selection() override;
     virtual bool is_selecting() override;
     virtual void toggle_select_cursor_item() override;
     virtual void cursor_to_next_item() override;

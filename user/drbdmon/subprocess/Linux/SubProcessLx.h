@@ -67,6 +67,7 @@ class SubProcessLx : public SubProcess
 
     // @throws SubProcess::Exception, std::bad_alloc
     void read_subproc_output();
+    void await_subproc_exit() noexcept;
     // @throws std::bad_alloc
     void read_subproc_fd(
         int&            subproc_fd,

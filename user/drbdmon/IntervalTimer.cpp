@@ -1,61 +1,44 @@
 #include <IntervalTimer.h>
-#include <cstring>
+#include <bounds.h>
+
+const uint16_t IntervalTimer::MAX_INTERVAL_MSEC     = 10000;
 
 // throws std::bad_alloc, ConfigurationException
-IntervalTimer::IntervalTimer(MessageLog& log, const uint16_t interval_msecs)
+IntervalTimer::IntervalTimer(MessageLog& log, const uint16_t interval_msec)
 {
-    std::unique_ptr<struct sigevent> timer_evt_cfg_mgr(new struct sigevent);
-
-    struct sigevent* timer_evt_cfg = timer_evt_cfg_mgr.get();
-    std::memset(timer_evt_cfg, 0, sizeof (struct sigevent));
-    timer_evt_cfg->sigev_notify = SIGEV_SIGNAL;
-    timer_evt_cfg->sigev_signo = SIGALRM;
-    int rc = timer_create(CLOCK_MONOTONIC, timer_evt_cfg, &interval_timer_id);
-    if (rc != 0)
-    {
-        std::string error_message("Timer setup for limited frequency display update failed (errno=");
-        error_message += errno;
-        error_message += ")";
-        log.add_entry(MessageLog::log_level::ALERT, error_message);
-        throw ConfigurationException();
-    }
-
-    set_interval_impl(interval_msecs);
+    set_interval_impl(interval_msec);
 }
 
 IntervalTimer::~IntervalTimer() noexcept
 {
-    timer_delete(interval_timer_id);
 }
 
-void IntervalTimer::set_interval(const uint16_t interval_msecs) noexcept
+void IntervalTimer::set_interval(const uint16_t interval_msec) noexcept
 {
-    set_interval_impl(interval_msecs);
+    set_interval_impl(interval_msec);
 }
 
-void IntervalTimer::set_interval_impl(const uint16_t interval_msecs) noexcept
+void IntervalTimer::set_interval_impl(const uint16_t interval_msec) noexcept
 {
-    interval_timer_cfg.it_interval.tv_nsec = 0;
-    interval_timer_cfg.it_interval.tv_sec = 0;
-    interval_timer_cfg.it_value.tv_sec = interval_msecs / 1000;
-    interval_timer_cfg.it_value.tv_nsec = (interval_msecs % 1000) * 1000000;
+    timer_interval_msec = bounds(static_cast<uint16_t> (0), interval_msec, MAX_INTERVAL_MSEC);
 }
 
-// @throws TimerException
+uint16_t IntervalTimer::get_interval() noexcept
+{
+    return timer_interval_msec;
+}
+
+bool IntervalTimer::is_armed() noexcept
+{
+    return timer_operative && timer_armed;
+}
+
 void IntervalTimer::arm_timer()
 {
-    if (timer_settime(interval_timer_id, 0, &interval_timer_cfg, nullptr) != 0)
-    {
-        throw TimerException();
-    }
+    timer_armed = true;
 }
 
-timer_t IntervalTimer::get_timer_id() noexcept
+void IntervalTimer::cancel_arm_timer() noexcept
 {
-    return interval_timer_id;
-}
-
-struct timespec IntervalTimer::get_interval() noexcept
-{
-    return interval_timer_cfg.it_value;
+    timer_armed = false;
 }

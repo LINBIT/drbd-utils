@@ -1,6 +1,6 @@
 #include <terminal/InputField.h>
 #include <terminal/DisplayIo.h>
-#include <terminal/AnsiControl.h>
+#include <platform/Posix/AnsiControl.h>
 #include <terminal/KeyCodes.h>
 #include <bounds.h>
 #include <cstring>

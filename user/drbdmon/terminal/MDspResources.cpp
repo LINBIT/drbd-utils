@@ -182,7 +182,7 @@ void MDspResources::display_at_page()
 void MDspResources::display_common_unfiltered_stats()
 {
     dsp_comp_hub.dsp_io->cursor_xy(1, dsp_comp_hub.term_rows - 2);
-    dsp_comp_hub.dsp_io->write_fmt("%lu resources", static_cast<unsigned int> (dsp_comp_hub.rsc_map->get_size()));
+    dsp_comp_hub.dsp_io->write_fmt("%lu resources", static_cast<unsigned long> (dsp_comp_hub.rsc_map->get_size()));
 
     const uint64_t problem_count = dsp_comp_hub.core_instance->get_problem_count();
     if (problem_count >= 1)
@@ -190,7 +190,7 @@ void MDspResources::display_common_unfiltered_stats()
         dsp_comp_hub.dsp_io->write_fmt(
             " %s(%lu degraded)%s",
             dsp_comp_hub.active_color_table->alert.c_str(),
-            static_cast<unsigned int> (problem_count),
+            static_cast<unsigned long> (problem_count),
             dsp_comp_hub.active_color_table->rst.c_str()
         );
     }

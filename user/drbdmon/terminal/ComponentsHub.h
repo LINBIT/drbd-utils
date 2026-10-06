@@ -9,10 +9,11 @@
 #include <terminal/DisplayCommon.h>
 #include <terminal/SharedData.h>
 #include <terminal/DisplayStyleCollection.h>
-#include <terminal/AnsiControl.h>
+#include <platform/Posix/AnsiControl.h>
 #include <terminal/ColorTable.h>
 #include <terminal/CharacterTable.h>
 #include <terminal/TermSize.h>
+#include <terminal/TerminalControl.h>
 #include <terminal/GlobalCommands.h>
 #include <terminal/DrbdCommands.h>
 #include <subprocess/SubProcessQueue.h>
@@ -34,6 +35,7 @@ class ComponentsHub
     SharedData*             dsp_shared      {nullptr};
     InputField*             command_line    {nullptr};
     TermSize*               term_size       {nullptr};
+    TerminalControl*        term_ctl        {nullptr};
     ResourcesMap*           rsc_map         {nullptr};
     ResourcesMap*           prb_rsc_map     {nullptr};
     MessageLog*             log             {nullptr};

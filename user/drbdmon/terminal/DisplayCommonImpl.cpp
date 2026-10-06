@@ -3,7 +3,7 @@
 #include <terminal/DisplayCommonImpl.h>
 #include <terminal/ColorTable.h>
 #include <terminal/DisplayIo.h>
-#include <terminal/AnsiControl.h>
+#include <platform/Posix/AnsiControl.h>
 #include <terminal/DisplayConsts.h>
 #include <terminal/KeyCodes.h>
 #include <terminal/InputField.h>

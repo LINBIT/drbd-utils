@@ -5,13 +5,13 @@
 #include <new>
 #include <memory>
 #include <stdexcept>
+#include <platform/Posix/EventsSourceSpawner.h>
 #include <CoreIo.h>
 #include <EventsIoWakeup.h>
-#include <terminal/Linux/InputSequenceDecoder.h>
 #include <terminal/KeyCodes.h>
 #include <terminal/MouseEvent.h>
-
 #include <exceptions.h>
+#include <platform/Posix/InputSequenceDecoder.h>
 
 extern "C"
 {
@@ -20,6 +20,7 @@ extern "C"
     #include <sys/epoll.h>
     #include <sys/signalfd.h>
     #include <termios.h>
+    #include <time.h>
 }
 
 class EventsIo : public CoreIo, public EventsIoWakeup
@@ -30,7 +31,7 @@ class EventsIo : public CoreIo, public EventsIoWakeup
     static const size_t DISCARD_BUFFER_SIZE {1024};
 
     // @throws std::bad_alloc, std::ios_base::failure
-    explicit EventsIo(int events_input_fd, int events_error_fd);
+    explicit EventsIo(EventsSource& evt_source);
     virtual ~EventsIo() noexcept;
 
     EventsIo(const EventsIo& orig) = delete;
@@ -40,7 +41,7 @@ class EventsIo : public CoreIo, public EventsIoWakeup
     EventsIo& operator=(EventsIo&& orig) = delete;
 
     // @throws std::bad_alloc, EventsIoException
-    virtual CoreIo::event wait_event() override;
+    virtual event wait_event(IntervalTimer& iv_timer) override;
 
     virtual void wakeup_wait() noexcept override;
 
@@ -54,7 +55,7 @@ class EventsIo : public CoreIo, public EventsIoWakeup
     virtual void free_event_line() override;
 
     // @throws std::bad_alloc, EventsIoException
-    virtual CoreIo::signal_type get_signal() override;
+    virtual signal_type get_signal() override;
 
     // @throws EventsIoException
     virtual void adjust_terminal();

@@ -1,8 +1,10 @@
 #include <MessageLog.h>
+#include <platform/time_utils.h>
 
 #include <iostream>
 #include <comparators.h>
 #include <stdexcept>
+#include <ctime>
 
 const uint64_t MessageLog::ID_NONE    = ~static_cast<uint64_t> (0);
 
@@ -19,7 +21,8 @@ const char* MessageLog::F_RESET      = "\x1B[0m";
 const std::string MessageLog::CAPACITY_ERROR = "MessageLog(): Illegal capacity (entries < 1)";
 
 const size_t MessageLog::DATE_BUFFER_SIZE = 24;
-const char*  MessageLog::DATE_FORMAT = "%FT%TZ ";
+// Same output as "%FT%TZ ", but %F and %T are not supported by all C runtime libraries
+const char*  MessageLog::DATE_FORMAT = "%Y-%m-%dT%H:%M:%SZ ";
 const size_t MessageLog::DATE_LENGTH = 21;
 
 // @throws std::bad_alloc, std::out_of_range
@@ -256,15 +259,11 @@ void MessageLog::cancel_observer() noexcept
 bool MessageLog::format_date() noexcept
 {
     bool rc = false;
-    if (gettimeofday(&utc_time, NULL) == 0)
+    const std::time_t now = std::time(nullptr);
+    std::tm time_fields;
+    if (now != static_cast<std::time_t> (-1) && time_utils::to_utc_fields(now, time_fields))
     {
-        if (gmtime_r(&(utc_time.tv_sec), &time_fields) != nullptr)
-        {
-            if (strftime(date_buffer.get(), DATE_BUFFER_SIZE, DATE_FORMAT, &time_fields) == DATE_LENGTH)
-            {
-                rc = true;
-            }
-        }
+        rc = std::strftime(date_buffer.get(), DATE_BUFFER_SIZE, DATE_FORMAT, &time_fields) == DATE_LENGTH;
     }
     return rc;
 }

@@ -10,16 +10,6 @@
 #include <memory>
 #include <stdexcept>
 
-extern "C"
-{
-    #include <unistd.h>
-    #include <sys/wait.h>
-    #include <signal.h>
-    #include <sys/utsname.h>
-    #include <fcntl.h>
-    #include <drbd_buildtag.h>
-}
-
 #include <DrbdMon.h>
 #include <DrbdMonConsts.h>
 #include <MessageLog.h>
@@ -44,8 +34,8 @@ namespace drbdmon
     // Command line was not valid
     static const int    EXIT_ERR_SYNTAX         = 1;
 
-    // Configuration file I/O error
-    static const int    EXIT_ERR_CONFIG_FILE    = 2;
+    // Configuration file I/O error; FIXME: Never used; Implement or remove
+    // static const int    EXIT_ERR_CONFIG_FILE    = 2;
 
     // Security settings initialization error
     static const int    EXIT_ERR_SECURITY       = 3;
@@ -265,19 +255,10 @@ static void drbdmon::monitor_loop(
             std::cout << "** " << DrbdMonConsts::PROGRAM_NAME << ": Reinitializing in " <<
                 (static_cast<unsigned long> (drbdmon::DELAY_MSECS) / 1000) << " seconds" << std::endl;
 
-            // Attempt to unblock signals before waiting, so one can
+            // Allow signals to terminate the program before waiting, so one can
             // easily exit the program immediately by hitting Ctrl-C,
             // closing the terminal or sending a TERM signal
-            sigset_t signal_mask;
-            if (sigemptyset(&signal_mask) == 0)
-            {
-                // These calls are unchecked; if adding a signal fails,
-                // it cannot be fixed anyway
-                sigaddset(&signal_mask, SIGTERM);
-                sigaddset(&signal_mask, SIGINT);
-                sigaddset(&signal_mask, SIGHUP);
-                sigprocmask(SIG_UNBLOCK, &signal_mask, nullptr);
-            }
+            mon_env.sys_api->allow_exit_signals();
 
             // Suspend to delay the restart
             std::this_thread::sleep_for(std::chrono::milliseconds(drbdmon::DELAY_MSECS));

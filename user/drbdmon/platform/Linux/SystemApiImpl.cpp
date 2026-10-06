@@ -1,6 +1,12 @@
 #include <platform/Linux/SystemApiImpl.h>
 #include <subprocess/Linux/SubProcessLx.h>
-#include <terminal/Linux/TerminalControlImpl.h>
+#include <platform/Posix/EventsSourceSpawner.h>
+#include <platform/Linux/EventsIo.h>
+#include <platform/Posix/IntervalTimerImpl.h>
+#include <platform/Posix/TermSizeImpl.h>
+#include <platform/Posix/DisplayIoImpl.h>
+#include <platform/Posix/TerminalControlImpl.h>
+#include <platform/Posix/posix_utils.h>
 #include <exceptions.h>
 #include <cstring>
 
@@ -38,6 +44,21 @@ void LinuxApi::post_thread_invocation()
     sigprocmask(SIG_SETMASK, &saved_mask, nullptr);
 }
 
+void LinuxApi::allow_exit_signals()
+{
+    posix::unblock_exit_signals();
+}
+
+std::unique_ptr<CoreIo> LinuxApi::create_core_io(EventsSource& evt_source)
+{
+    return std::unique_ptr<CoreIo>(dynamic_cast<CoreIo*> (new EventsIo(evt_source)));
+}
+
+std::unique_ptr<EventsSource> LinuxApi::create_events_source(MessageLog& msg_log)
+{
+    return std::unique_ptr<EventsSource>(dynamic_cast<EventsSource*> (new EventsSourceSpawner(msg_log)));
+}
+
 std::unique_ptr<SubProcess> LinuxApi::create_subprocess_handler(SubProcessObserver* const observer_ref)
 {
     return std::unique_ptr<SubProcess>(dynamic_cast<SubProcess*> (new SubProcessLx(observer_ref)));
@@ -46,6 +67,24 @@ std::unique_ptr<SubProcess> LinuxApi::create_subprocess_handler(SubProcessObserv
 std::unique_ptr<TerminalControl> LinuxApi::create_terminal_control()
 {
     return std::unique_ptr<TerminalControl>(dynamic_cast<TerminalControl*> (new TerminalControlImpl()));
+}
+
+std::unique_ptr<IntervalTimer> LinuxApi::create_interval_timer(
+    MessageLog&         msg_log,
+    const std::uint16_t interval_msec
+)
+{
+    return std::unique_ptr<IntervalTimer>(dynamic_cast<IntervalTimer*> (new IntervalTimerImpl(msg_log, interval_msec)));
+}
+
+std::unique_ptr<TermSize> LinuxApi::create_term_size_handler()
+{
+    return std::unique_ptr<TermSize>(dynamic_cast<TermSize*> (new TermSizeImpl()));
+}
+
+std::unique_ptr<DisplayIo> LinuxApi::create_display_io()
+{
+    return std::unique_ptr<DisplayIo>(dynamic_cast<DisplayIo*> (new DisplayIoImpl(STDOUT_FILENO)));
 }
 
 bool LinuxApi::is_file_accessible(const char* const file_path) const
@@ -220,5 +259,29 @@ namespace system_api
         {
             node_name = uname_buffer->nodename;
         }
+    }
+
+    std::string get_build_platform()
+    {
+        return std::string("Linux");
+    }
+
+    std::string get_kernel_info()
+    {
+        struct utsname os_info;
+        int rc = uname(&os_info);
+        std::string kernel_info;
+        kernel_info.reserve(100);
+        if (rc == 0)
+        {
+            kernel_info.append(os_info.sysname);
+            kernel_info.append(" ");
+            kernel_info.append(os_info.release);
+        }
+        else
+        {
+            kernel_info = "Linux (unknown version)";
+        }
+        return kernel_info;
     }
 }

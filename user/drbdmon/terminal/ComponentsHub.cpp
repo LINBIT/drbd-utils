@@ -43,6 +43,7 @@ void ComponentsHub::verify() const
         dsp_common == nullptr ||
         command_line == nullptr ||
         term_size == nullptr ||
+        term_ctl == nullptr ||
         rsc_map == nullptr ||
         prb_rsc_map == nullptr ||
         log == nullptr ||

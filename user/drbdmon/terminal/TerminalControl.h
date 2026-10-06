@@ -16,6 +16,8 @@ class TerminalControl
     // @throws TerminalControl::Exception
     virtual void restore_terminal() = 0;
 
+    virtual void enableMouseNavigation(const bool enable) = 0;
+
     class Exception : public std::exception
     {
       public:

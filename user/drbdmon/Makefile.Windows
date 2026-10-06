@@ -1,0 +1,102 @@
+# Makefile for building DRBDmon on Windows with nmake and the Microsoft C++ compiler
+#
+# Run from a Visual Studio Developer Command Prompt in this directory:
+#   nmake /f Makefile.Windows           Build DRBDmon.exe
+#   nmake /f Makefile.Windows clean     Remove the object files and DRBDmon.exe
+#
+# Header file dependencies are not tracked. After changing a header file,
+# rebuild everything with: nmake /f Makefile.Windows /A
+
+TARGET   = DRBDmon.exe
+
+CXX      = cl
+CXXFLAGS = /nologo /EHsc /I. /Icppdsaext\src
+
+LINK     = link
+LDFLAGS  = /NOLOGO
+# shell32: SHGetKnownFolderPath, ole32: CoTaskMemFree, shlwapi: PathFileExistsW,
+# uuid: FOLDERID_LocalAppData
+LIBS     = shell32.lib ole32.lib shlwapi.lib uuid.lib
+
+# All object files are created in the current directory. The inference rules
+# below locate each object file's source file in one of the source directories.
+OBJS = \
+	dsaext.obj integerparse.obj \
+	DrbdMon.obj DrbdMonConsts.obj MessageLog.obj IntervalTimer.obj SubProcessNotification.obj \
+	MessageLogNotification.obj \
+	DrbdResource.obj DrbdRole.obj DrbdVolume.obj DrbdConnection.obj \
+	VolumesContainer.obj StateFlags.obj EventsSourceSpawner.obj \
+	ResourceDirectory.obj \
+	Args.obj ConfigOption.obj CharacterTable.obj ColorTable.obj MouseEvent.obj \
+	DisplayConsts.obj GlobalCommandConsts.obj ComponentsHub.obj AnsiControl.obj \
+	DisplayController.obj DisplayIo.obj ScreenBuffer.obj DisplayStyleCollection.obj \
+	DisplayCommonImpl.obj SharedData.obj \
+	ClickableCommand.obj GlobalCommandsImpl.obj DrbdCommandsImpl.obj \
+	EscSeqCodes.obj KeyCodes.obj InputCharCodes.obj \
+	MDspMainMenu.obj MDspResources.obj MDspVolumes.obj MDspConnections.obj \
+	MDspPeerVolumes.obj MDspLogViewer.obj MDspTaskQueue.obj MDspTaskDetail.obj \
+	MDspResourceActions.obj MDspConnectionActions.obj MDspVolumeActions.obj \
+	MDspPeerVolumeActions.obj \
+	MDspResourceDetail.obj MDspVolumeDetail.obj MDspConnectionDetail.obj \
+	MDspPeerVolumeDetail.obj resync_progress.obj \
+	MDspBase.obj MDspStdListBase.obj MDspMenuBase.obj MDspMessage.obj \
+	InputField.obj DisplayId.obj DisplayIdMap.obj MDspHelp.obj \
+	MDspPgmInfo.obj MDspHelpIndex.obj MDspConfiguration.obj MDspWaitMsg.obj \
+	TextColumn.obj HelpText.obj DisplayUpdateEvent.obj TerminalControl.obj \
+	MDspSelectionFilter.obj selection_filter.obj MDspBulkActions.obj \
+	MDspExportSelection.obj MDspImportSelection.obj MDspOverview.obj \
+	SubProcessQueue.obj SubProcess.obj CmdLine.obj DrbdCmdConsts.obj \
+	SubProcessNt.obj TerminalControlImpl.obj InputKeyDecoder.obj \
+	ThreadQueue.obj DrbdCmdPath.obj \
+	SystemApiImpl.obj EventsIo.obj TermSizeImpl.obj \
+	IntervalTimerImpl.obj winnt_utils.obj \
+	DisplayIoImpl.obj \
+	CfgEntryStore.obj CfgEntryBoolean.obj CfgEntryIntegerTypes.obj \
+	CfgEntry.obj Configuration.obj IoException.obj \
+	persistent_configuration.obj \
+	StringTokenizer.obj Once.obj comparators.obj exceptions.obj integerfmt.obj string_transformations.obj \
+	string_matching.obj environment_variables.obj \
+	drbdmon_main.obj
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(LINK) $(LDFLAGS) /OUT:$@ $(OBJS) $(LIBS)
+
+# Batch-mode inference rules (::), one per source directory. Each rule compiles
+# all out-of-date source files of its directory with a single cl invocation.
+.cpp.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{cppdsaext\src}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{objects}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{terminal}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{subprocess}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{subprocess\NT}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{configuration}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{platform}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+{platform\NT}.cpp{}.obj::
+	$(CXX) $(CXXFLAGS) /c $<
+
+# AnsiControl is the only source file from platform\Posix that is used on Windows.
+# It must not be covered by an inference rule, because platform\Posix also contains
+# files with the same names as the ones in platform\NT (EventsSourceSpawner.cpp, etc.)
+AnsiControl.obj: platform\Posix\AnsiControl.cpp
+	$(CXX) $(CXXFLAGS) /c platform\Posix\AnsiControl.cpp
+
+clean:
+	-del /Q *.obj $(TARGET) 2>NUL

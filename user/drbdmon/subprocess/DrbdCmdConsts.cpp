@@ -2,8 +2,7 @@
 
 namespace drbdcmd
 {
-    const std::string   DRBDADM_CMD("/usr/sbin/drbdadm");
-    const std::string   DRBDSETUP_CMD("/usr/sbin/drbdsetup");
+    // Path constants are in DrbdCmdPath.cpp
 
     const std::string   ARG_START("up");
     const std::string   ARG_STOP("down");

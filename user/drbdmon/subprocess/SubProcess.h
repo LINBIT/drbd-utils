@@ -41,6 +41,9 @@ class SubProcess
     virtual int get_exit_status() const;
     virtual const std::string& get_stdout_output() const noexcept;
     virtual const std::string& get_stderr_output() const noexcept;
+    // Sets the exit status to EXIT_STATUS_FAILED, e.g. if the external program could not be executed
+    virtual void set_failed() noexcept;
+    // @throws std::bad_alloc
     virtual void set_error_message(const std::string& msg);
     virtual const std::string& get_error_message() const noexcept;
 
@@ -50,6 +53,9 @@ class SubProcess
     virtual void terminate(const bool force) = 0;
 
   protected:
+    // Message that is displayed for a task that was terminated before its external program was started
+    static const char* const TERMINATED_BEFORE_START_MSG;
+
     std::atomic<int> exit_status;
 
     std::string subproc_out;

@@ -9,10 +9,6 @@ class StringTokenizer
 {
   public:
     StringTokenizer(const std::string& tokens_line, const std::string& tokens_delimiter);
-    StringTokenizer(const StringTokenizer& orig) = default;
-    StringTokenizer& operator=(const StringTokenizer& orig) = default;
-    StringTokenizer(StringTokenizer&& orig) = default;
-    StringTokenizer& operator=(StringTokenizer&& orig) = default;
     virtual ~StringTokenizer() noexcept
     {
     }

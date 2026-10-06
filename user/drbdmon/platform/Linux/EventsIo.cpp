@@ -1,6 +1,9 @@
 #include <platform/Linux/EventsIo.h>
-#include <utils.h>
+#include <platform/Posix/timespec_calc.h>
+#include <IntervalTimer.h>
+#include <platform/Posix/posix_utils.h>
 #include <cstring>
+#include <chrono>
 
 extern "C"
 {
@@ -19,9 +22,7 @@ const int EventsIo::WAKEUP_CTL_INDEX = 4;
 const int EventsIo::CTL_SLOTS_COUNT  = 5;
 
 // @throws std::bad_alloc, std::ios_base::failure
-EventsIo::EventsIo(const int events_input_fd, const int events_error_fd):
-    events_fd(events_input_fd),
-    error_fd(events_error_fd),
+EventsIo::EventsIo(EventsSource& evt_source):
     input_seq_dec(new InputSequenceDecoder()),
     mouse(new MouseEvent()),
     ctl_events(new struct epoll_event[CTL_SLOTS_COUNT]),
@@ -33,6 +34,10 @@ EventsIo::EventsIo(const int events_input_fd, const int events_error_fd):
 {
     try
     {
+        EventsSourceSpawner* const spawner = dynamic_cast<EventsSourceSpawner*> (&evt_source);
+        events_fd = spawner->get_events_out_fd();
+        error_fd = spawner->get_events_err_fd();
+
         // Zero termios datastructures
         static_cast<void> (std::memset(static_cast<void*> (&orig_termios), 0,
                                        sizeof (orig_termios)));
@@ -70,7 +75,7 @@ EventsIo::EventsIo(const int events_input_fd, const int events_error_fd):
             throw EventsIoException(&error_msg, &debug_info, nullptr);
         }
 
-        if (pipe2(wakeup_fd, 0) != 0)
+        if (pipe2(wakeup_fd, O_CLOEXEC) != 0)
         {
             std::string error_msg("Unable to setup an internal communication pipe");
             std::string debug_info("pipe2(...) failed, errno=");
@@ -155,7 +160,7 @@ void EventsIo::register_poll(int fd, struct epoll_event* event_ctl_slot, uint32_
 }
 
 // @throws std::bad_alloc, EventsIoException
-CoreIo::event EventsIo::wait_event()
+EventsIo::event EventsIo::wait_event(IntervalTimer& iv_timer)
 {
     EventsIo::event event_id = EventsIo::event::NONE;
 
@@ -177,16 +182,38 @@ CoreIo::event EventsIo::wait_event()
         if (!pending_events)
         {
             current_event = 0;
+
+            bool use_timeout = iv_timer.is_armed();
+            int epoll_timeout = use_timeout ? static_cast<uint16_t> (iv_timer.remaining_duration()) : -1;
+
             do
             {
                 errno = 0;
-                event_count = epoll_wait(poll_fd, fired_events.get(), CTL_SLOTS_COUNT, -1);
+                event_count = epoll_wait(poll_fd, fired_events.get(), CTL_SLOTS_COUNT, epoll_timeout);
+                if (event_count == 0)
+                {
+                    event_id = CoreIo::event::TIMEOUT;
+                    pending_events = true;
+                }
+                else
                 if (event_count > 0)
                 {
                     pending_events = true;
                 }
                 else
-                if (errno != 0 && errno != EINTR)
+                if (errno == 0 || errno == EINTR)
+                {
+                    if (use_timeout)
+                    {
+                        epoll_timeout = static_cast<uint16_t> (iv_timer.remaining_duration());
+                        if (epoll_timeout <= 0)
+                        {
+                            event_id = CoreIo::event::TIMEOUT;
+                            pending_events = true;
+                        }
+                    }
+                }
+                else
                 {
                     std::string error_msg("I/O channel selection failed");
                     std::string debug_info("epoll_wait(...) failed, errno=");
@@ -197,104 +224,102 @@ CoreIo::event EventsIo::wait_event()
             while (!pending_events);
         }
 
-        int fired_fd = fired_events[current_event].data.fd;
-        if (fired_fd == events_fd)
+        if (event_count > 0)
         {
-            // Events source data available
-            if (events_eof)
+            int fired_fd = fired_events[current_event].data.fd;
+            if (fired_fd == events_fd)
             {
-                std::string error_msg("The events stream was closed");
-                throw EventsIoException(&error_msg, nullptr, nullptr);
-            }
-
-            read_events();
-            if (prepare_line())
-            {
-                event_id = EventsIo::event::EVENT_LINE;
-            }
-        }
-        else
-        if (fired_fd == error_fd)
-        {
-            if (errors_eof)
-            {
-                std::string error_msg("The events source error stream was closed");
-                throw EventsIoException(&error_msg, nullptr, nullptr);
-            }
-
-            read_errors();
-            std::string error_msg("The events source wrote to the stderr channel");
-            throw EventsIoException(&error_msg, nullptr, nullptr);
-        }
-        else
-        if (fired_fd == sig_fd)
-        {
-            // Signal available
-            event_id = EventsIo::event::SIGNAL;
-        }
-        else
-        if (fired_fd == stdin_fd)
-        {
-            // Data available on stdin
-            {
-                // Consume input from stdin
-                char in_key = 0;
-                int read_count = 0;
-                do
+                // Events source data available
+                if (events_eof)
                 {
-                    errno = 0;
-                    read_count = read(STDIN_FILENO, &in_key, 1);
+                    std::string error_msg("The events stream was closed");
+                    throw EventsIoException(&error_msg, nullptr, nullptr);
                 }
-                while (read_count == -1 && errno == EINTR);
 
-                if (read_count == 1)
+                read_events();
+                if (prepare_line())
                 {
-                    key = input_seq_dec->input_char(in_key, *mouse);
-                    if (key != KeyCodes::NONE)
-                    {
-                        event_id = EventsIo::event::STDIN;
-                    }
+                    event_id = EventsIo::event::EVENT_LINE;
                 }
             }
-        }
-        else
-        if (fired_fd == wakeup_fd[posix::PIPE_READ_SIDE])
-        {
-            // Events thread wakeup
-            // Discard data in the wakeup pipe
-            char* const discard_buffer_ptr = discard_buffer.get();
-            bool initial_read = true;
-            ssize_t read_count = 0;
-            do
+            else
+            if (fired_fd == error_fd)
             {
-                errno = 0;
-                read_count = read(wakeup_fd[posix::PIPE_READ_SIDE], discard_buffer_ptr, DISCARD_BUFFER_SIZE);
-                initial_read = false;
-            }
-            while ((read_count == -1 && errno == EINTR) || read_count >= 1);
-            if (initial_read && read_count == 0)
-            {
-                std::string error_msg("The internal wakeup pipe stream was closed");
+                if (errors_eof)
+                {
+                    std::string error_msg("The events source error stream was closed");
+                    throw EventsIoException(&error_msg, nullptr, nullptr);
+                }
+
+                read_errors();
+                std::string error_msg("The events source wrote to the stderr channel");
                 throw EventsIoException(&error_msg, nullptr, nullptr);
             }
             else
-            if (read_count == -1)
+            if (fired_fd == sig_fd)
             {
+                // Signal available
+                event_id = EventsIo::event::SIGNAL;
+            }
+            else
+            if (fired_fd == stdin_fd)
+            {
+                // Data available on stdin
+                {
+                    // Consume input from stdin
+                    char in_key = 0;
+                    int read_count = 0;
+                    do
+                    {
+                        errno = 0;
+                        read_count = read(STDIN_FILENO, &in_key, 1);
+                    }
+                    while (read_count == -1 && errno == EINTR);
+
+                    if (read_count == 1)
+                    {
+                        key = input_seq_dec->input_char(in_key, *mouse);
+                        if (key != KeyCodes::NONE)
+                        {
+                            event_id = EventsIo::event::STDIN;
+                        }
+                    }
+                }
+            }
+            else
+            if (fired_fd == wakeup_fd[posix::PIPE_READ_SIDE])
+            {
+                // Events thread wakeup
+                // Discard data in the wakeup pipe
+                char* const discard_buffer_ptr = discard_buffer.get();
+                ssize_t read_count = 0;
+                do
+                {
+                    errno = 0;
+                    read_count = read(wakeup_fd[posix::PIPE_READ_SIDE], discard_buffer_ptr, DISCARD_BUFFER_SIZE);
+                }
+                while ((read_count == -1 && errno == EINTR) || read_count >= 1);
+                if (read_count == 0)
+                {
+                    std::string error_msg("The internal wakeup pipe stream was closed");
+                    throw EventsIoException(&error_msg, nullptr, nullptr);
+                }
+                else
                 if (errno != EAGAIN)
                 {
                     std::string error_msg("Reading from the internal wakeup pipe stream failed");
-                    std::string debug_info("read(wakeup_fd[posix::PIPE_READ_SIZE], ...) failed, errno=");
+                    std::string debug_info("read(wakeup_fd[posix::PIPE_READ_SIDE], ...) failed, errno=");
                     debug_info += std::to_string(errno);
                     throw EventsIoException(&error_msg, &debug_info, nullptr);
                 }
+                event_id = EventsIo::event::WAKEUP;
             }
-            event_id = EventsIo::event::WAKEUP;
-        }
-        else
-        {
-            // Unknown data source ready, this is not supposed to happen
-            std::string error_msg("Internal error: An unregistered I/O channel became ready");
-            throw EventsIoException(&error_msg, nullptr, nullptr);
+            else
+            {
+                // Unknown data source ready, this is not supposed to happen
+                std::string error_msg("Internal error: An unregistered I/O channel became ready");
+                throw EventsIoException(&error_msg, nullptr, nullptr);
+            }
         }
 
         // Select the next event for processing
@@ -309,7 +334,7 @@ CoreIo::event EventsIo::wait_event()
 }
 
 // @throws std::bad_alloc, EventsIoException
-CoreIo::signal_type EventsIo::get_signal()
+EventsIo::signal_type EventsIo::get_signal()
 {
     int sys_signal_id = 0;
 
@@ -358,8 +383,6 @@ CoreIo::signal_type EventsIo::get_signal()
         case SIGUSR1:
             dm_signal = CoreIo::signal_type::SIGNAL_DEBUG;
             break;
-        case SIGALRM:
-            dm_signal = CoreIo::signal_type::SIGNAL_TIMER;
         default:
             // Unexpected signals ignored
             break;
@@ -531,8 +554,16 @@ bool EventsIo::prepare_line()
             }
             else
             {
+                size_t event_length = event_end_pos - event_begin_pos - 1;
+                if (event_length >= 1)
+                {
+                    if (input_data[event_begin_pos + event_length - 1] == '\r')
+                    {
+                        --event_length;
+                    }
+                }
                 event_line = std::unique_ptr<std::string>(
-                    new std::string(&(input_data[event_begin_pos]), event_end_pos - event_begin_pos - 1)
+                    new std::string(&(input_data[event_begin_pos]), event_length)
                 );
                 line_pending = true;
             }

@@ -39,7 +39,7 @@ namespace configuration
         SystemApi&          sys_api
     )
     {
-        std::ifstream data_in(file_path);
+        std::ifstream data_in(file_path, std::ios::binary);
         config_store.load_from(data_in);
         config.load_from(config_store);
     }
@@ -52,7 +52,7 @@ namespace configuration
     )
     {
         sys_api.prepare_save_config_file();
-        std::ofstream data_out(file_path);
+        std::ofstream data_out(file_path, std::ios::binary);
         config.save_to(config_store);
         config_store.save_to(data_out);
     }

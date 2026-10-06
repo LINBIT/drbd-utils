@@ -8,11 +8,6 @@
 #include <subprocess/SubProcessQueue.h>
 #include <VList.h>
 
-extern "C"
-{
-    #include <unistd.h>
-}
-
 class MDspTaskQueue : public MDspStdListBase
 {
   public:
