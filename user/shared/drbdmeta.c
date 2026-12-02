@@ -2582,7 +2582,7 @@ void apply_al(struct format *cfg, uint32_t *hot_extent)
 				const uint32_t in_range = cpu_to_le32(in_range_mask(word_bit, bm_bits));
 
 				additional_bits_set += generic_hweight32(mask & in_range & ~*word32);
-				*word32 |= mask;
+				*word32 |= mask & in_range;
 			}
 		}
 
