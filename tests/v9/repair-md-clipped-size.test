@@ -1,0 +1,20 @@
+## Test that "drbdmeta repair-md" leaves the bitmap as it is when the super
+## block holds a la-size-sect larger than the data area. drbdmeta then works
+## with a clipped size, which is not the size the bits on disk were written for.
+##
+## 16822272 bytes, max-peers 7: the data area is 32776 sectors. The test writes
+## 65536 sectors into the super block (the first 8 bytes, big endian) and sets
+## the bitmap bytes around the end of the clipped size.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 7 >/dev/null 2>&1
+$ sb_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '.["#meta"].dump_offset')
+$ bm_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '(.["#meta"].dump_offset + .bm_offset * 512)')
+$ printf '\0\0\0\0\0\1\0\0' | dd of="$img" bs=1 seek=$sb_abs conv=notrunc status=none
+$ head -c 72 /dev/zero | tr '\0' '\377' | dd of="$img" bs=1 seek=$((bm_abs + 3576)) conv=notrunc status=none
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md 2>&1 >/dev/null | grep -v BLKSSZGET
+la-size-sect exceeds the data area: leaving the bitmap as it is
+$ od -An -tx1 -j $((bm_abs + 3576)) -N 72 "$img"
+ ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+*
+ ff ff ff ff ff ff ff ff
+$ rm -rf "$tmpdir" "$img"

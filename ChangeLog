@@ -8,6 +8,10 @@ Unreleased
  * drbdmeta: fix apply-al setting the bits past the end of the device
    in the last bitmap word of each slot; DRBD counted them as out of
    sync, and the SyncSource kept a standing out-of-sync count
+ * drbdmeta: repair-md, which drbdadm runs before attach, clears such
+   bits that an older apply-al left in the bitmap
+ * drbdmeta: apply-al and forget-peer leave these bits clear also when
+   they set all bits of a bitmap slot
 
 9.36.1
 -----------

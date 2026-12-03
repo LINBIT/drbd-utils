@@ -135,6 +135,8 @@ struct format {
 
 	/* size limit due to available on-disk bitmap */
 	uint64_t max_usable_sect;
+	/* the size in the super block was larger than max_usable_sect */
+	bool effective_size_clipped;
 
 	/* last-known bdev info,
 	 * to increase the chance of finding internal meta data in case the

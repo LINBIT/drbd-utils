@@ -1,0 +1,27 @@
+## Test that "drbdmeta repair-md" clears the bitmap bits past the device end.
+##
+## 16822272 bytes, max-peers 7, la-size-sect 32776: 4097 bits per slot, the
+## bitmap holds 130 words per slot. Word 128 (bytes 3584 to 3612) keeps bit 0,
+## word 129 (bytes 3612 to 3640) lies past the end: 7 * (31 + 32) = 441 bits.
+## The bytes before 3584, and the padding from 3640 to the 4 KiB end, stay.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 7 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e "s/^la-size-sect 0;/la-size-sect 32776;/" > "$tmpdir/dump.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/dump.txt" >/dev/null 2>&1
+$ bm_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '(.["#meta"].dump_offset + .bm_offset * 512)')
+$ head -c 72 /dev/zero | tr '\0' '\377' | dd of="$img" bs=1 seek=$((bm_abs + 3576)) conv=notrunc status=none
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Found 441 bitmap bits past the device end
+rc=255
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Cleared 441 bitmap bits past the device end
+rc=0
+$ od -An -tx1 -j $((bm_abs + 3576)) -N 72 "$img"
+ ff ff ff ff ff ff ff ff 01 00 00 00 01 00 00 00
+ 01 00 00 00 01 00 00 00 01 00 00 00 01 00 00 00
+ 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ ff ff ff ff ff ff ff ff
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -rf "$tmpdir" "$img"

@@ -2597,6 +2597,43 @@ void apply_al(struct format *cfg, uint32_t *hot_extent)
 		fprintf(stderr, "Nothing to do.\n");
 }
 
+/* Clear the bits past the device end in each slot; with dry_run only count them.
+ * DRBD since 9.1.12 counts them when it copies a slot. */
+static unsigned int clear_surplus_bits(struct format *cfg)
+{
+	const unsigned int max_peers = cfg->md.max_peers;
+	const uint64_t bm_bits = (cfg->md.effective_size + (cfg->md.bm_bytes_per_bit >> 9) - 1)
+		/ (cfg->md.bm_bytes_per_bit >> 9);
+	const size_t start = bm_bits / 32 * max_peers * 4;
+	const size_t end = ALIGN(bm_bits, 64) / 8 * max_peers;
+	const size_t read_pos = round_down(start, 4096);
+	const size_t chunk = ALIGN(end, 4096) - read_pos;
+	le_u32 *word = (le_u32 *)((char *)on_disk_buffer + (start - read_pos));
+	unsigned int cleared = 0;
+	size_t pos;
+
+	/* A clipped size is not the one the bits on disk were written for. */
+	if (cfg->effective_size_clipped) {
+		fprintf(stderr, "la-size-sect exceeds the data area: leaving the bitmap as it is\n");
+		return 0;
+	}
+	if (!bm_bits || start >= end)
+		return 0;
+
+	ASSERT(chunk <= buffer_size);
+	pread_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "clear_surplus_bits read");
+	for (pos = start; pos < end; pos += 4, word++) {
+		const uint32_t keep = in_range_mask(pos / 4 / max_peers * 32, bm_bits);
+
+		cleared += generic_hweight32(le32_to_cpu(word->le) & ~keep);
+		word->le &= cpu_to_le32(keep);
+	}
+	if (cleared && !dry_run)
+		pwrite_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "clear_surplus_bits write");
+
+	return cleared;
+}
+
 int need_to_apply_al(struct format *cfg)
 {
 	switch (format_version(cfg)) {
@@ -2699,6 +2736,8 @@ int meta_apply_al(struct format *cfg, char **argv __attribute((unused)), int arg
 		fprintf(stderr, "Activity log was disabled, and this node did not stop cleanly as primary.\n"
 				"Marking the whole device out-of-sync in all bitmap slots.\n");
 		set_all_bitmap_pwrite(cfg);
+		if (is_v09(cfg))
+			clear_surplus_bits(cfg);
 		need_to_update_md_flags = 1;
 		re_initialize_anyways = 1;
 		goto initialize_al_and_update_md_flags;
@@ -2996,6 +3035,7 @@ static void clip_effective_size_and_bm_bytes(struct format *cfg)
 			(unsigned long long)cfg->md.effective_size,
 			(unsigned long long)cfg->max_usable_sect);
 		cfg->md.effective_size = cfg->max_usable_sect;
+		cfg->effective_size_clipped = true;
 	}
 	cfg->bm_bytes = bm_bytes(&cfg->md, cfg->md.effective_size);
 }
@@ -7274,6 +7314,8 @@ int meta_forget_peer(struct format *cfg, char **argv, int argc)
 			fprintf(stderr, "No day0 bitmap slot to copy: setting all bits "
 				"of the freed slot %d\n", to_index);
 		copy_bitmap_slot_pwrite(cfg, from_index, to_index);
+		if (from_index < 0)
+			clear_surplus_bits(cfg);
 	}
 
 	cfg->md.peers[option_node_id].bitmap_index = -1;
@@ -7301,6 +7343,7 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 	int p;
 	int err;
 	bool dirty = false;
+	unsigned int surplus = 0;
 
 	err = cfg->ops->open(cfg);
 	if (err == VALID_MD_FOUND_AT_LAST_KNOWN_LOCATION) {
@@ -7312,22 +7355,27 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 		return -1;
 	}
 
+	if (is_v09(cfg)) {
+		surplus = clear_surplus_bits(cfg);
+		if (surplus)
+			fprintf(stderr, "%s %u bitmap bits past the device end\n",
+				dry_run ? "Found" : "Cleared", surplus);
+	}
+
 	day0_p = day0_peer_id(cfg);
+	if (day0_p >= 0) {
+		day0_uuid = cfg->md.peers[day0_p].bitmap_uuid;
 
-	if (day0_p < 0)
-		return 0;
+		for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
+			uint64_t bitmap_uuid = cfg->md.peers[p].bitmap_uuid;
 
-	day0_uuid = cfg->md.peers[day0_p].bitmap_uuid;
-
-	for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
-		uint64_t bitmap_uuid = cfg->md.peers[p].bitmap_uuid;
-
-		if (is_day0_peer(cfg, p) && bitmap_uuid != day0_uuid) {
-			fprintf(stderr, "Peer slot %d has \"day0\" UUID 0x"X64(016)", "
-					"expected 0x"X64(016)"\n",
-					p, bitmap_uuid, day0_uuid);
-			cfg->md.peers[p].bitmap_uuid = day0_uuid;
-			dirty = true;
+			if (is_day0_peer(cfg, p) && bitmap_uuid != day0_uuid) {
+				fprintf(stderr, "Peer slot %d has \"day0\" UUID 0x"X64(016)", "
+						"expected 0x"X64(016)"\n",
+						p, bitmap_uuid, day0_uuid);
+				cfg->md.peers[p].bitmap_uuid = day0_uuid;
+				dirty = true;
+			}
 		}
 	}
 
@@ -7341,7 +7389,7 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 		return err;
 	}
 
-	if (dry_run && dirty)
+	if (dry_run && (dirty || surplus))
 		return -1;
 
 	return 0;

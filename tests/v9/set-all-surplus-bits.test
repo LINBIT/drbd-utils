@@ -1,0 +1,41 @@
+## Test that the drbdmeta commands that set all bits of a bitmap slot leave the
+## bits past the device end clear. drbdadm runs repair-md before apply-al, so
+## nothing would clear them before the attach.
+##
+## apply-al after a crash as primary with the activity log disabled (flags
+## 0x142: MDF_PRIMARY_IND, MDF_CRASHED_PRIMARY, MDF_AL_DISABLED) sets all slots.
+## 16822272 bytes, max-peers 7, la-size-sect 32776: 4097 bits per slot. Word
+## 128 (bytes 3584 to 3612) keeps bit 0, word 129 (bytes 3612 to 3640) is clear.
+## The padding from 3640 to the 4 KiB end belongs to no slot and stays set.
+##
+## forget-peer sets all bits of the freed slot when no day0 slot exists to copy.
+## max-peers 2, both slots owned by a peer: word 127 of slot 0 is at byte 1016,
+## word 128 at 1024 keeps bit 0, word 129 at 1032 is clear. Slot 1 stays clear.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ bm_bytes_at() { bm_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '(.["#meta"].dump_offset + .bm_offset * 512)') && od -An -tx1 -j $((bm_abs + $1)) -N "$2" "$img"; }
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 7 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e 's/^flags 0x00000080;/flags 0x00000142;/' -e "s/^la-size-sect 0;/la-size-sect 32776;/" > "$tmpdir/dump.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/dump.txt" >/dev/null 2>&1
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal apply-al 2>&1 | grep -v BLKSSZGET
+Activity log was disabled, and this node did not stop cleanly as primary.
+Marking the whole device out-of-sync in all bitmap slots.
+$ bm_bytes_at 3576 72
+ ff ff ff ff ff ff ff ff 01 00 00 00 01 00 00 00
+ 01 00 00 00 01 00 00 00 01 00 00 00 01 00 00 00
+ 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ ff ff ff ff ff ff ff ff
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -f "$img" && truncate -s 16822272 "$img"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 2 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e "s/^la-size-sect 0;/la-size-sect 32776;/" -e '/^peer\[1\] {/,/^}/{s/bitmap-index -1;/bitmap-index 0;/;s/flags 0x00000000;/flags 0x00010000;/}' -e '/^peer\[2\] {/,/^}/{s/bitmap-index -1;/bitmap-index 1;/;s/flags 0x00000000;/flags 0x00010000;/}' > "$tmpdir/dump.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/dump.txt" >/dev/null 2>&1
+$ drbdmeta --force --var-lib-drbd "$tmpdir" --node-id=1 - v09 "$img" flex-internal forget-peer 2>&1 | grep -v BLKSSZGET
+No day0 bitmap slot to copy: setting all bits of the freed slot 0
+$ bm_bytes_at 1016 24
+ ff ff ff ff 00 00 00 00 01 00 00 00 00 00 00 00
+ 00 00 00 00 00 00 00 00
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -rf "$tmpdir" "$img"
