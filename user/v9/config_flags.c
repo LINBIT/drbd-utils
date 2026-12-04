@@ -773,26 +773,38 @@ static bool key_serial_is_equal(const struct field_def *field, const char *a, co
 
 static const char *get_key_serial(struct context_def *ctx, const struct field_def *field, struct nlattr *nla)
 {
-	char *buf;
-	static char description[256];
-	int ret;
+	static char *buf;
+	char *description;
 	key_serial_t serial;
+	int i;
 
 	assert(is_32bit_field(ctx, field));
 	serial = nla_get_u32(nla);
 	if (serial <= 0)
 		return NULL;
 
-	ret = keyctl_describe_alloc(serial, &buf);
-	if (ret == -1)
-		return NULL;
-
-	ret = sscanf(buf, "%*[^;];%*d;%*d;%*08x;%255s", description);
 	free(buf);
-
-	if (ret != 1) {
+	buf = NULL;
+	if (keyctl_describe_alloc(serial, &buf) == -1)
 		return NULL;
+
+	/* The kernel describes a key as "type;uid;gid;perm;description". The
+	 * description comes last and may itself contain ';' and whitespace,
+	 * so it is everything after the fourth ';'. */
+	description = buf;
+	for (i = 0; i < 4; i++) {
+		description = strchr(description, ';');
+		if (!description)
+			return NULL;
+		description++;
 	}
+	/* drbdadm's scanner takes no newline and at most 255 characters in a
+	 * quoted string; cut the description there so adjust can read show. */
+	description[strcspn(description, "\n")] = '\0';
+	if (strlen(description) > 255)
+		description[255] = '\0';
+	if (!*description)
+		return NULL;
 
 	return description;
 }
