@@ -35,6 +35,10 @@ Unreleased
  * drbd-verify.py: result file names include the host and the resource
    names and no longer overwrite an existing file; -o/--output names a
    file or a directory, and -o - writes the result to stdout only
+ * drbd-verify.py: when a suggested resync would overwrite the current
+   Primary, or a node whose filesystems check clean while the source's
+   do not, report the other direction as an alternative; --do-it no
+   longer resyncs onto a Primary
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 

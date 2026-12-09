@@ -2602,8 +2602,28 @@ def _node_role(status: Optional[list], res_name: str, node: str,
     return (None, None)
 
 
+def _connection_of(connections: list, s: dict) -> Optional[dict]:
+    nodes = sorted([_short_node(s['source']), _short_node(s['target'])])
+    return next((c for c in connections if c['nodes'] == nodes), None)
+
+
+def _direction_conflicts(src: str, tgt: str, target_role: Optional[str],
+                         conn: Optional[dict]) -> list:
+    """Why the entropy based direction may be the wrong one: the target is in
+    use as Primary, or its filesystems check clean while the source's do not."""
+    reasons = []
+    if target_role == 'Primary':
+        reasons.append(f'target {tgt} is the current Primary')
+    fsck = {f.get('node'): f for f in (conn or {}).get('fsck', [])}
+    t_fsck, s_fsck = fsck.get(tgt), fsck.get(src)
+    if t_fsck and s_fsck and not t_fsck.get('errors') and s_fsck.get('errors'):
+        reasons.append(f'filesystem check: target {tgt} is clean, source {src} '
+                       f'has {s_fsck["errors"]} error(s)')
+    return reasons
+
+
 def _suggestion_v2(s: dict, role_status: Optional[list], res_name: str,
-                   invoked_on: str) -> dict:
+                   invoked_on: str, conn: Optional[dict] = None) -> dict:
     # Node identifiers are normalised to the short form; commands keep the
     # drbdsetup-native name (source/target derive the pair -- the 'connection'
     # string uses '-', ambiguous since node names contain '-').
@@ -2628,7 +2648,15 @@ def _suggestion_v2(s: dict, role_status: Optional[list], res_name: str,
             f"target {tgt} is currently Primary"
             f"{f' ({disk})' if disk else ''}; resyncing onto it discards data "
             f"in use and can violate cache coherency for current users of the "
-            f"device -- take it out of service (Secondary, stop users) first")
+            f"device -- take it out of service (Secondary, stop users) first, "
+            f"or resync in the other direction (see 'alternative')")
+    reasons = _direction_conflicts(src, tgt, role, conn)
+    if reasons:
+        out['direction_conflict'] = reasons
+        out['alternative'] = {
+            'source': tgt, 'target': src,
+            'commands': generate_resync_commands(res_name, s['target'], s['source'],
+                                                 invoked_on)}
     return out
 
 
@@ -2675,8 +2703,9 @@ def _resource_v2(name: str, res_data: dict, initial_status: Optional[list],
         'snapshot_used': any(v.get('snapshot') for v in oos.values()),
         'datasets': datasets,
         'connections': connections,
-        'resync_suggestions': [_suggestion_v2(s, role_status, name, invoked_on)
-                               for s in res_data.get('resync_suggestions', [])],
+        'resync_suggestions': [
+            _suggestion_v2(s, role_status, name, invoked_on, _connection_of(connections, s))
+            for s in res_data.get('resync_suggestions', [])],
         'warnings': res_data.get('warnings', []),
     }
     if res_data.get('dataset_error'):
@@ -2784,9 +2813,14 @@ def _report_overview(data: dict) -> None:
     warns = sum(1 for r in res if r.get('warnings'))
     meta_affected = sum(1 for r in res
                         if r.get('summary', {}).get('metadata_affected'))
+    direction_conflicts = sum(1 for r in res for s in r.get('resync_suggestions', [])
+                              if s.get('direction_conflict'))
     if role_conflicts:
         print(f'!!! {role_conflicts} resync suggestion(s) target a Primary '
               f'(role conflict -- see the actions report)')
+    if direction_conflicts:
+        print(f'!!! {direction_conflicts} resync suggestion(s) have an alternative '
+              f'direction: the target is Primary or checks clean')
     if meta_affected:
         print(f'{meta_affected} resource(s) have filesystem metadata out of sync')
     if warns:
@@ -2827,8 +2861,16 @@ def _report_actions(data: dict) -> None:
             if _entropy_tie(res, s):
                 flags.append('entropy TIED -- direction is a guess, decide manually')
             suffix = f'   [{"; ".join(flags)}]' if flags else ''
+            for why in s.get('direction_conflict', []):
+                if s.get('role_conflict') and why.endswith('current Primary'):
+                    continue    # the ROLE CONFLICT line says it already
+                print(f'      !!! entropy direction questionable: {why}')
             for cmd in s.get('commands', []):
                 print(f'      $ {cmd}{suffix}')
+            alt = s.get('alternative')
+            if alt:
+                for cmd in alt.get('commands', []):
+                    print(f'      $ {cmd}   [alternative: sync from {alt["source"]}]')
     not_analyzed = [r for r in data.get('resources', [])
                     if r.get('status') in ('skipped', 'diskless')]
     if not_analyzed:
@@ -3011,7 +3053,8 @@ def main() -> int:
     arg_parser.add_argument('--peers', dest='peers', type=str, nargs='*',
                             help=argparse.SUPPRESS)
     arg_parser.add_argument('--do-it', dest='do_it', action='store_true',
-                            help='Execute the suggested resync commands')
+                            help='Execute the suggested resync commands, except '
+                                 'those that would resync onto a Primary')
     arg_parser.add_argument('--forward-map-inode-limit', dest='forward_map_inode_limit',
                             type=str, default=None, metavar='N',
                             help='Used-inode ceiling for the forward-mapping '
@@ -3190,9 +3233,13 @@ def main() -> int:
 
     # Execute resync commands if --do-it was specified
     if args.do_it:
-        for res_name, res_data in result_json.items():
-            suggestions = res_data.get('resync_suggestions', [])
-            for suggestion in suggestions:
+        for res in out['resources']:
+            for suggestion in res.get('resync_suggestions', []):
+                if suggestion.get('role_conflict'):
+                    log(f'\nNot executing, target {suggestion["target"]} of '
+                        f'{res["name"]} is Primary: '
+                        f'{"; ".join(suggestion.get("commands", []))}')
+                    continue
                 for cmd in suggestion.get('commands', []):
                     log(f'\nExecuting: {cmd}')
                     # Commands may be local drbdadm or ssh commands
