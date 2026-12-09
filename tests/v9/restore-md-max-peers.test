@@ -88,7 +88,7 @@ no slot left that no peer owns
 $ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | grep -e '^max-peers' -e '^# bits-set'
 max-peers 2;
 # bits-set[0] 32;
-# bits-set[1] 65536;
+# bits-set[1] 62500;
 $ cp "$tmpdir/base.img" "$img"
 $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md --max-peers 2 --peers 5 "$tmpdir/base.txt" 2>&1 >/dev/null | grep -e '^--peers'; echo "${PIPESTATUS[0]}"
 --peers: peer node id 5 has no bitmap slot in this dump
@@ -113,7 +113,7 @@ $ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | grep -e '^ma
 max-peers 3;
 # bits-set[0] 0;
 # bits-set[1] 32;
-# bits-set[2] 65536;
+# bits-set[2] 62500;
 $ cp "$tmpdir/base.img" "$img"
 $ awk '/^peer\[31\] \{/{p=1} {if (p && sub(/bitmap-uuid 0x0000000000000000;/, "bitmap-uuid 0x00000000DA700000;")) p=0} {print}' "$tmpdir/base.txt" | awk '/^peer\[4\] \{/{p=1} {if (p && sub(/bitmap-index -1;/, "bitmap-index 3;")) p=0} {print}' > "$tmpdir/day0.txt"
 $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md --max-peers 4 "$tmpdir/day0.txt" 2>/dev/null | tail -1

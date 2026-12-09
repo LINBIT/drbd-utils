@@ -1808,6 +1808,8 @@ static void md_09_to_08_peer(struct md_cpu *md, int keep)
 	md->max_peers = 1;
 }
 
+static uint64_t bm_bits_used(uint64_t sectors, unsigned int bm_bytes_per_bit);
+
 /* Write the bitmap area of meta data that is about to be written.
  *
  * "converted" only picks the wording: for meta data that create-md converts,
@@ -2598,9 +2600,9 @@ void apply_al(struct format *cfg, uint32_t *hot_extent)
 		fprintf(stderr, "Nothing to do.\n");
 }
 
-/* Clear the bits past the device end in each slot; with dry_run only count them.
- * DRBD since 9.1.12 counts them when it copies a slot. */
-static unsigned int clear_surplus_bits(struct format *cfg)
+/* Count the bits past the device end in each slot, adding to per_slot[] if
+ * given; with "clear" also clear them, unless dry_run. */
+static unsigned int surplus_bits(struct format *cfg, unsigned int *per_slot, bool clear)
 {
 	const unsigned int max_peers = cfg->md.max_peers;
 	const uint64_t bm_bits = (cfg->md.effective_size + (cfg->md.bm_bytes_per_bit >> 9) - 1)
@@ -2615,24 +2617,35 @@ static unsigned int clear_surplus_bits(struct format *cfg)
 
 	/* A clipped size is not the one the bits on disk were written for. */
 	if (cfg->effective_size_clipped) {
-		fprintf(stderr, "la-size-sect exceeds the data area: leaving the bitmap as it is\n");
+		if (clear)
+			fprintf(stderr, "la-size-sect exceeds the data area: leaving the bitmap as it is\n");
 		return 0;
 	}
 	if (!bm_bits || start >= end)
 		return 0;
 
 	ASSERT(chunk <= buffer_size);
-	pread_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "clear_surplus_bits read");
+	pread_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "surplus_bits read");
 	for (pos = start; pos < end; pos += 4, word++) {
 		const uint32_t keep = in_range_mask(pos / 4 / max_peers * 32, bm_bits);
+		const unsigned int n = generic_hweight32(le32_to_cpu(word->le) & ~keep);
 
-		cleared += generic_hweight32(le32_to_cpu(word->le) & ~keep);
+		cleared += n;
+		if (per_slot)
+			per_slot[pos / 4 % max_peers] += n;
 		word->le &= cpu_to_le32(keep);
 	}
-	if (cleared && !dry_run)
-		pwrite_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "clear_surplus_bits write");
+	if (clear && cleared && !dry_run)
+		pwrite_or_die(cfg, on_disk_buffer, chunk, cfg->bm_offset + read_pos, "surplus_bits write");
 
 	return cleared;
+}
+
+/* Clear the bits past the device end in each slot; with dry_run only count them.
+ * DRBD since 9.1.12 counts them when it copies a slot. */
+static unsigned int clear_surplus_bits(struct format *cfg)
+{
+	return surplus_bits(cfg, NULL, true);
 }
 
 int need_to_apply_al(struct format *cfg)
@@ -2861,6 +2874,20 @@ static void fprintf_bm_eol(FILE *f, uint64_t i, int peer_nr, const char* indent)
 
 /* le_u64, because we want to be able to hexdump it reliably
  * regardless of sizeof(long) */
+/* 32 bit words of the bitmap area that belong to a slot; in v09 the padding of
+ * the area to a full 4k block belongs to none. */
+static unsigned int bm_words_in_slots(const struct format *cfg)
+{
+	const uint64_t area = cfg->bm_bytes / sizeof(le_u32);
+	uint64_t slots;
+
+	if (!is_v09(cfg))
+		return area;
+	slots = ALIGN(bm_bits_used(cfg->md.effective_size, cfg->md.bm_bytes_per_bit), 64)
+		/ 32 * cfg->md.max_peers;
+	return slots < area ? slots : area;
+}
+
 static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* indent)
 {
 	const int WPL = 8;
@@ -2868,7 +2895,7 @@ static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* ind
 	le_u32 const *bm = on_disk_buffer;
 	le_u32 cw; /* current word for rl encoding */
 	le_u32 lw = {0}; /* low word for 64 bit output */
-	const unsigned int n = cfg->bm_bytes/sizeof(*bm);
+	const unsigned int n = bm_words_in_slots(cfg);
 	unsigned int max_peers = cfg->md.max_peers;
 	unsigned int count = 0;
 	unsigned int bits_set = 0;
@@ -2925,7 +2952,8 @@ next:
 				fprintf_bm_eol(f, r, peer_nr, indent);
 
 			/* j = i, because it may be continuation after buffer wrap */
-			for (j = i; j < n_buffer && cw.le == bm[j].le; j += max_peers)
+			/* the buffer may extend past n, a run must not */
+			for (j = i; j < n_buffer && r + (j - i) < n && cw.le == bm[j].le; j += max_peers)
 				;
 			unsigned int tmp = round_down(j / max_peers - i / max_peers, WPL);
 
@@ -3005,6 +3033,7 @@ static void fprintf_bm_mem(FILE *f, const le_u32 *bm, uint64_t n,
 
 void printf_bm(struct format *cfg)
 {
+	unsigned int surplus[DRBD_PEERS_MAX] = { 0 };
 	int i;
 
 	switch (format_version(cfg)) {
@@ -3016,12 +3045,14 @@ void printf_bm(struct format *cfg)
 		fprintf_bm(stdout, cfg, 0, "");
 		break;
 	case DRBD_V09:
-		/* One count per slot: cfg->bits_set only ever holds the one of
-		 * the slot dumped last. */
+		/* One count per slot, without the bits past the device end that the
+		 * dump still shows in the last word; cfg->bits_set holds the last slot's. */
+		ASSERT(cfg->md.max_peers <= DRBD_PEERS_MAX);
+		surplus_bits(cfg, surplus, false);
 		for (i = 0; i < cfg->md.max_peers; i++) {
 			printf("bitmap[%d] ", i);
 			fprintf_bm(stdout, cfg, i, "");
-			printf("# bits-set[%d] "U64";\n", i, cfg->bits_set);
+			printf("# bits-set[%d] "U64";\n", i, cfg->bits_set - surplus[i]);
 		}
 		break;
 	case DRBD_UNKNOWN:
@@ -5461,8 +5492,8 @@ static void convert_dump_bitmap(struct dump_conv *c)
 			resample_bitmap_slot(c, t);
 			continue;
 		}
-		for (w = 0; w < c->src_slot_words; w++) {
-			if (c->src_slot[w].le) {
+		for (w = 0; w < c->src_slot_words && w * 32 < c->src_bm_bits; w++) {
+			if (le32_to_cpu(c->src_slot[w].le) & in_range_mask(w * 32, c->src_bm_bits)) {
 				c->dropped_dirty |= 1ULL << s;
 				break;
 			}
@@ -5556,7 +5587,7 @@ static void report_dropped_slots(struct dump_conv *c)
 
 static void print_converted_dump(struct dump_conv *c)
 {
-	uint64_t bits_set;
+	uint64_t bits_set, slot_words;
 	int t;
 
 	print_dump_header();
@@ -5574,9 +5605,13 @@ static void print_converted_dump(struct dump_conv *c)
 		printf("# bits-set "U64";\n", bits_set);
 		return;
 	}
+	/* as dump-md, without the padding that belongs to no slot */
+	slot_words = ALIGN(c->dst_bm_bits, 64) / 32 * c->md.max_peers;
+	if (slot_words > c->dst_words)
+		slot_words = c->dst_words;
 	for (t = 0; t < (int)c->md.max_peers; t++) {
 		printf("bitmap[%d] ", t);
-		fprintf_bm_mem(stdout, c->dst_bm, c->dst_words,
+		fprintf_bm_mem(stdout, c->dst_bm, slot_words,
 			       c->md.max_peers, t, &bits_set);
 		printf("# bits-set[%d] "U64";\n", t, bits_set);
 	}

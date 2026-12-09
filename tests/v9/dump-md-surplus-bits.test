@@ -1,0 +1,43 @@
+## Test that dump-md and convert-dump show the bitmap slots without the padding
+## of the bitmap area, and count only the bits below the device end.
+##
+## Test layout: flex-internal meta data, max-peers 2, la-size-sect 32776: 4097
+## bits per slot, 65 words of 64 bit.  The slots interleave by 32 bit word, so
+## slot 0 has its words 128 and 129 at bytes 1024 and 1032, and the padding
+## starts at byte 1040.
+##
+## The test walks through, in this order:
+##  - dump-md prints the last word of a slot as it is, the bit past the device
+##    end included, but leaves that bit out of bits-set
+##  - dump-md does not print the padding, not even a set bit in it
+##  - convert-dump does not report a dropped slot whose only set bits lie past
+##    the device end
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ bm_abs_of() { drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '(.["#meta"].dump_offset + .bm_offset * 512)'; }
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 2 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e "s/^la-size-sect 0;/la-size-sect 32776;/" -e '/^peer\[1\] {/,/^}/{s/bitmap-index -1;/bitmap-index 0;/;s/flags 0x00000000;/flags 0x00010000;/}' > "$tmpdir/dump.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/dump.txt" 2>/dev/null | tail -1
+Successfully restored meta data
+$ printf '\001' | dd of="$img" bs=1 seek=$(( $(bm_abs_of) + 1024)) count=1 conv=notrunc status=none
+$ printf '\001' | dd of="$img" bs=1 seek=$(( $(bm_abs_of) + 1032)) count=1 conv=notrunc status=none
+$ printf '\377' | dd of="$img" bs=1 seek=$(( $(bm_abs_of) + 1040)) count=1 conv=notrunc status=none
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -n '/^bitmap\[0\]/,/^# bits-set\[0\]/p'
+bitmap[0] {
+   # at 0kB
+    64 times 0x0000000000000000;
+   # at 32768kB
+    0x0000000100000001;
+}
+# bits-set[0] 1;
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -n '/^bitmap\[1\]/,/^# bits-set\[1\]/p'
+bitmap[1] {
+   # at 0kB
+    64 times 0x0000000000000000;
+   # at 32768kB
+    0x0000000000000000;
+}
+# bits-set[1] 0;
+$ awk '/^bitmap\[1\] \{/{print; print "    64 times 0x0000000000000000;"; print "    0xFFFFFFFFFFFFFFFE;"; print "    190 times 0xFFFFFFFFFFFFFFFF;"; skip=1; next} skip && /^\}/{skip=0} !skip{print}' "$tmpdir/dump.txt" > "$tmpdir/orphan.txt"
+$ drbdmeta --force - v08 "$img" flex-internal convert-dump --bitmap-slots 0 "$tmpdir/orphan.txt" 2>&1 >/dev/null | grep -v BLKSSZGET
+keeping bitmap slot 0 of peer node id 1
+$ rm -rf "$tmpdir" "$img"

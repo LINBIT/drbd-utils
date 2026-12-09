@@ -105,7 +105,7 @@ $ drbdmeta --force - v09 "$img" internal cbt-dump 2>/dev/null | jq -c '[.extents
 $ drbdmeta --force --var-lib-drbd "$tmpdir" --node-id=2 - v09 "$img" internal forget-peer 2>&1 | grep -v ioctl
 No day0 bitmap slot to copy: setting all bits of the freed slot 1
 $ drbdmeta --force - v09 "$img" internal dump-md 2>/dev/null | sed -n -e '/^bitmap\[1\] {/,/^}/p' | sed -n 3p
-    168 times 0xFFFFFFFFFFFFFFFF;
+    128 times 0xFFFFFFFFFFFFFFFF;
 $ drbdmeta --force - v09 "$img" internal cbt-dump --mode=zero 2>/dev/null | jq -c '.extents'
 [{"start":0,"length":33554432,"zero":false}]
 $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" internal restore-md --max-peers 4 "$tmpdir/cbt.txt" 2>&1 | grep -A2 '^This dump has a changed block tracking slot'

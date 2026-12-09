@@ -34,7 +34,8 @@ $ sed -n '/^bitmap\[0\]/,/^}/p' "$tmpdir/8k.txt"
 bitmap[0] {
    # at 0kB
     0x0000000080000001; 0x0000000000000000; 0x0000000000000000; 0x0000000000000000;
-    508 times 0x0000000000000000;
+    484 times 0x0000000000000000;
+    0x0000000000000000;
 }
 $ drbdmeta --force - v09 "$img" flex-internal convert-dump --bitmap-block-size 4096 "$tmpdir/8k.txt" 2>/dev/null > "$tmpdir/4k.txt"
 $ grep -e '^bm-byte-per-bit' -e '^# bm-bytes' -e '^# bits-set' "$tmpdir/4k.txt"
@@ -45,7 +46,8 @@ $ sed -n '/^bitmap\[0\]/,/^}/p' "$tmpdir/4k.txt"
 bitmap[0] {
    # at 0kB
     0xC000000000000003; 0x0000000000000000; 0x0000000000000000; 0x0000000000000000;
-    1020 times 0x0000000000000000;
+    972 times 0x0000000000000000;
+    0x0000000000000000;
 }
 $ drbdmeta --force - v09 "$img" flex-internal convert-dump --bitmap-block-size 8192 "$tmpdir/4k.txt" 2>/dev/null > "$tmpdir/8k2.txt"
 $ diff <(grep -v '^#' "$tmpdir/8k.txt") <(grep -v '^#' "$tmpdir/8k2.txt"); echo $?
@@ -65,7 +67,7 @@ $ bm_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output 
 $ printf '\014' | dd of="$img" bs=1 seek=$((bm_abs + 3906)) count=1 conv=notrunc status=none
 $ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null > "$tmpdir/edge.txt"
 $ grep -e '^# bits-set' "$tmpdir/edge.txt"
-# bits-set[0] 2;
+# bits-set[0] 1;
 $ drbdmeta --force - v09 "$img" flex-internal convert-dump --bitmap-block-size 4096 "$tmpdir/edge.txt" 2>/dev/null | grep -e '^# bits-set'
 # bits-set[0] 1;
 $ drbdmeta --force - v09 "$img" flex-internal convert-dump --bitmap-block-size 6144 "$tmpdir/8k.txt" 2>&1 >/dev/null; echo "${PIPESTATUS[0]}"
