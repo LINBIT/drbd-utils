@@ -837,6 +837,7 @@ def parse_bitmap_for_peer(metadata_stream, peer_node_id: int) -> tuple:
     peer_pattern = re.compile(rf'peer\[{peer_node_id}\]\s*{{')
     bitmap_index_pattern = re.compile(r'bitmap-index\s+(-?\d+);')
     bm_byte_per_bit_pattern = re.compile(r'bm-byte-per-bit\s+(\d+);')
+    la_size_sect_pattern = re.compile(r'^la-size-sect\s+(\d+);')
 
     for raw_line in metadata_stream:
         line = raw_line.decode('utf-8').rstrip('\n')
@@ -855,16 +856,22 @@ def parse_bitmap_for_peer(metadata_stream, peer_node_id: int) -> tuple:
     if bitmap_index is None:
         raise RuntimeError(f'Peer with node-id {peer_node_id} not found in metadata')
 
+    la_size_sect = None
     for raw_line in metadata_stream:
         line = raw_line.decode('utf-8').rstrip('\n')
-        if bm_byte_per_bit is None:
-            match = bm_byte_per_bit_pattern.search(line)
-            if match:
-                bm_byte_per_bit = int(match.group(1))
-                break
+        match = la_size_sect_pattern.search(line)
+        if match:
+            la_size_sect = int(match.group(1))
+            continue
+        match = bm_byte_per_bit_pattern.search(line)
+        if match:
+            bm_byte_per_bit = int(match.group(1))
+            break
 
     if bm_byte_per_bit is None:
         raise RuntimeError('bm-byte-per-bit field not found in metadata')
+    if la_size_sect is None:
+        raise RuntimeError('la-size-sect field not found in metadata')
 
     # Now find and parse the bitmap[bitmap_index] section
     bitmap_pattern = re.compile(rf'bitmap\[{bitmap_index}\]\s*{{')
@@ -910,7 +917,41 @@ def parse_bitmap_for_peer(metadata_stream, peer_node_id: int) -> tuple:
     while metadata_stream.read(65536):
         pass
 
-    return (bm_byte_per_bit, bytes(result))
+    return (bm_byte_per_bit, clip_bitmap_to_device(
+        result, device_bits(la_size_sect, bm_byte_per_bit)))
+
+
+def warn_bitmap_mismatch(peer_name: str, oos_bitmap: tuple, drbd_oos_kib: int) -> None:
+    """Warn when the bitmap read from the snapshot differs from DRBD's own count;
+    DRBD writes its bitmap out lazily, so the snapshot may miss recent changes."""
+    bm_byte_per_bit, bitmap_data = oos_bitmap
+    if bm_byte_per_bit is None:
+        return
+    bits = sum(1 for _ in iterate_oos_offsets(bm_byte_per_bit, bitmap_data))
+    bitmap_kib = bits * bm_byte_per_bit // 1024
+    if bitmap_kib != drbd_oos_kib:
+        warn(f'{host_name}-{peer_name}: the on-disk bitmap marks {bitmap_kib} KiB '
+             f'out of sync, DRBD reports {drbd_oos_kib} KiB; the analysis below '
+             f'uses the on-disk bitmap')
+
+
+def device_bits(la_size_sect: int, bm_byte_per_bit: int) -> int:
+    """Number of bitmap bits that cover the DRBD device of la_size_sect sectors."""
+    sectors_per_bit = bm_byte_per_bit // 512
+    return (la_size_sect + sectors_per_bit - 1) // sectors_per_bit
+
+
+def clip_bitmap_to_device(bitmap: bytearray, bm_bits: int) -> bytes:
+    """Drop the bits past the device end: dump-md prints the bitmap area padded
+    to 4 KiB as slot words, and DRBD ignores the bits beyond bm_bits."""
+    n_words = (bm_bits + 63) // 64
+    del bitmap[n_words * 8:]
+    tail = bm_bits % 64
+    if tail and len(bitmap) == n_words * 8:
+        last = int.from_bytes(bitmap[-8:], byteorder='little')
+        last &= (1 << tail) - 1
+        bitmap[-8:] = last.to_bytes(8, byteorder='little')
+    return bytes(bitmap)
 
 
 def get_oos_bitmap(res_json: dict, peer: str, snapshot_path: str) -> tuple:
@@ -1011,6 +1052,8 @@ def verify_res(res_json: dict, peers, level2: bool, skip_verify: bool = False) -
             oos_update = json_key_to_frozenset(peer_result[res_name]['oos'])
             result_json['oos'].update(oos_update)
             log_peer_result(oos_update)
+            for w in peer_result[res_name].get('warnings', []):
+                warn(f'{peer_name} [remote]: {w}')
 
     return result_json
 
@@ -2070,6 +2113,8 @@ def process_res(res_json: dict, peers, level2: bool, skip_verify: bool = False) 
             if oos_dict['value_KiB'] > 0 and host_name in connection_hosts:
                 [peer_name] = connection_hosts - {host_name}
                 local_bitmaps[peer_name] = get_oos_bitmap(res_json, peer_name, snapshot.snapshot_path)
+                warn_bitmap_mismatch(peer_name, local_bitmaps[peer_name],
+                                     oos_dict['value_KiB'])
 
         # Without a snapshot, kpartx-on-a-live-backing-device is
         # unsafe (concurrent writes during fsck), so substitute a

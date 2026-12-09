@@ -27,6 +27,11 @@ Unreleased
  * drbdmeta: restore-md, and create-md when it converts meta data to v09
    with an all set bitmap, leave the bitmap bits past the device end
    clear
+ * drbd-verify.py: ignore bitmap bits past the device end; they were
+   reported as out-of-sync data outside any partition, and the meta
+   data blocks they address could decide the suggested resync direction
+ * drbd-verify.py: warn when the bitmap read from the snapshot differs
+   from DRBD's out-of-sync count
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 
