@@ -24,6 +24,8 @@ progress_re = re.compile(
 
 host_name = os.uname()[1]
 output_json = False
+# Progress output; stderr when the result JSON goes to stdout (-o -).
+log_stream = sys.stdout
 this_prog_path = os.path.realpath(__file__)
 this_prog_name = os.path.basename(this_prog_path)
 
@@ -650,6 +652,7 @@ class NoKpartxMappings:
 
 def log(*args, **kwargs):
     if not output_json:
+        kwargs.setdefault('file', log_stream)
         print(*args, **kwargs)
 
 
@@ -2863,6 +2866,37 @@ def run_report(level: str, path: Optional[str]) -> int:
     return 0
 
 
+def default_result_file_name(res_names: Optional[list],
+                             when: datetime.datetime) -> str:
+    """drbd-verify-result_<host>_<resources>_<time>.json, so that results
+    collected from several hosts and parallel runs keep apart."""
+    if not res_names:
+        label = 'all'
+    else:
+        label = '+'.join(res_names)
+        if len(res_names) > 1 and len(label) > 100:
+            label = f'{res_names[0]}+{len(res_names) - 1}-more'
+    label = re.sub(r'[^A-Za-z0-9._+-]', '_', label)
+    stamp = when.strftime('%Y-%m-%d_%H%M%S')
+    return f'drbd-verify-result_{_short_node(host_name)}_{label}_{stamp}.json'
+
+
+def unused_path(path: str) -> str:
+    """path, or path with a -2, -3, ... suffix before the extension if it exists."""
+    base, ext = os.path.splitext(path)
+    n = 1
+    while os.path.lexists(path):
+        n += 1
+        path = f'{base}-{n}{ext}'
+    return path
+
+
+def write_result_file(path: str, result: dict) -> None:
+    with open(path + '.tmp', 'w') as f:
+        f.write(json.dumps(result, indent=4))
+    os.rename(path + '.tmp', path)
+
+
 _DESCRIPTION = """\
 Run DRBD online verifies across all resources of this host (or only those
 given with -r/--resource) and analyse any out-of-sync (OOS) blocks.
@@ -2872,8 +2906,10 @@ every pairwise verify needed to compare all nodes (1 for 2 nodes, 3 for 3,
 6 for 4, ...). For each OOS block it reports the affected files where it
 can, uses the Shannon entropy of the differing blocks and filesystem
 checks to gauge impact, and recommends a resync direction (use --do-it to
-execute it). Results are written to a schema_version 2 JSON file,
-drbd-verify-result_YYYY-MM-DD_HHMM.json, in the current directory.
+execute it). Results are written to a schema_version 2 JSON file, by
+default drbd-verify-result_<host>_<resources>_YYYY-MM-DD_HHMMSS.json in the
+current directory; -o names another file or directory, -o - prints the
+result to stdout only.
 """
 
 _EPILOG = """\
@@ -2890,7 +2926,15 @@ examples:
   drbd-verify.py                         verify every local resource
   drbd-verify.py -r res0 res1            verify only res0 and res1
   drbd-verify.py -r res0 --skip-verify   analyse the CURRENT OOS of res0
-  drbd-verify.py --report actions drbd-verify-result_2026-07-11_0021.json
+  drbd-verify.py -r res0 -o /var/tmp/    result file in /var/tmp/
+  drbd-verify.py -r res0 -o - > res0.json
+                                         result to stdout, progress to stderr
+  drbd-verify.py --report actions drbd-verify-result_node1_res0_2026-07-11_002105.json
+
+result file names:
+  <resources> is the resource name, several joined with '+', or 'all'
+  without -r. An existing file is not overwritten: a -2, -3, ... suffix is
+  added. A file named with -o is overwritten.
 
 requirements:
   Passwordless SSH (keys + ssh-agent) to every peer: for the pairwise
@@ -2933,7 +2977,7 @@ class _LongHelp(argparse.Action):
 
 def main() -> int:
     global output_json, forward_map_limit, forward_map_inode_limit, map_file_names
-    global skip_file_analysis
+    global skip_file_analysis, log_stream
     result_json = {}
 
     arg_parser = argparse.ArgumentParser(
@@ -2948,6 +2992,13 @@ def main() -> int:
     arg_parser.add_argument('-r', '--resource', dest='res_names', type=str, nargs='*',
                             help='Operate only on the specified resource(s). '
                                  '--entropy-only and --fsck-only require exactly one.')
+    arg_parser.add_argument('-o', '--output', dest='output', metavar='PATH',
+                            help='Where to write the result JSON: a file, a '
+                                 'directory (default file name inside it), or '
+                                 "'-' for stdout only (progress then goes to "
+                                 'stderr, and no partial result is kept if the '
+                                 'run is interrupted). Default: the current '
+                                 'directory.')
     arg_parser.add_argument('--skip-verify', dest='skip_verify', action='store_true',
                             help='Skip the drbdsetup verify step and analyze the '
                                  'currently out-of-sync blocks as reported by DRBD')
@@ -2997,6 +3048,8 @@ def main() -> int:
                                  '(default: stdin).')
     args = arg_parser.parse_args()
     output_json = args.json
+    if args.output == '-':
+        log_stream = sys.stderr
     if args.report:
         return run_report(args.report, args.report_file)
     map_file_names = args.map_file_names
@@ -3078,7 +3131,14 @@ def main() -> int:
         print(json.dumps(fsck_results))
         return 0
 
-    result_file_name = datetime.datetime.now().strftime('drbd-verify-result_%Y-%m-%d_%H%M.json')
+    if args.level2 or args.output == '-':
+        result_file_name = None
+    elif args.output is None or os.path.isdir(args.output):
+        name = default_result_file_name(args.res_names, datetime.datetime.now())
+        result_file_name = unused_path(
+            os.path.join(args.output, name) if args.output else name)
+    else:
+        result_file_name = args.output
     skipped_resources = []
 
     def render(final_status, generated_at):
@@ -3108,11 +3168,9 @@ def main() -> int:
         res_json['warnings'] = list(_warnings)
         if res_json['oos'] or args.level2:
             result_json[res_name] = res_json
-        if not args.level2:
+        if result_file_name:
             # Incremental (crash-safe) write; final status not yet known.
-            with open(result_file_name + '.tmp', 'w') as f:
-                f.write(json.dumps(render(None, None), indent=4))
-            os.rename(result_file_name + '.tmp', result_file_name)
+            write_result_file(result_file_name, render(None, None))
 
     if args.level2:
         # Internal wire format consumed by the parent's json_key_to_frozenset.
@@ -3124,11 +3182,11 @@ def main() -> int:
     # out-of-sync counts (e.g. stale bitmap bits cleared).
     final_status = drbdsetup_json('status')
     out = render(final_status, datetime.datetime.now().isoformat(timespec='seconds'))
-    with open(result_file_name + '.tmp', 'w') as f:
-        f.write(json.dumps(out, indent=4))
-    os.rename(result_file_name + '.tmp', result_file_name)
-    log(f'all results as JSON (also in file {result_file_name}):')
+    if result_file_name:
+        write_result_file(result_file_name, out)
+        log(f'all results as JSON (also in file {result_file_name}):')
     print(json.dumps(out, indent=4))
+    sys.stdout.flush()
 
     # Execute resync commands if --do-it was specified
     if args.do_it:
@@ -3138,7 +3196,7 @@ def main() -> int:
                 for cmd in suggestion.get('commands', []):
                     log(f'\nExecuting: {cmd}')
                     # Commands may be local drbdadm or ssh commands
-                    result = subprocess.run(cmd, shell=True)
+                    result = subprocess.run(cmd, shell=True, stdout=log_stream)
                     if result.returncode != 0:
                         log(f'  Command failed with exit code {result.returncode}')
                     else:

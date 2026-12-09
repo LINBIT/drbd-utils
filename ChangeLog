@@ -32,6 +32,9 @@ Unreleased
    data blocks they address could decide the suggested resync direction
  * drbd-verify.py: warn when the bitmap read from the snapshot differs
    from DRBD's out-of-sync count
+ * drbd-verify.py: result file names include the host and the resource
+   names and no longer overwrite an existing file; -o/--output names a
+   file or a directory, and -o - writes the result to stdout only
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 
