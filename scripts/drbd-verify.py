@@ -110,7 +110,6 @@ def check_fsck_tools() -> None:
 
     Populates the global available_fsck_tools set with tool names that are found.
     """
-    global available_fsck_tools
     unique_tools = set(FSCK_TOOLS.values())
     for tool in unique_tools:
         if shutil.which(tool) is not None:
@@ -2139,7 +2138,7 @@ def process_res(res_json: dict, peers, level2: bool, skip_verify: bool = False) 
                             log(f'   {part_name} ({fsck_info["fstype"]}): '
                                 f'{fsck_info["errors"]} errors, {fsck_info["warnings"]} warnings')
                 else:
-                    log(f'\r Filesystem check: no supported filesystems found\x1b[K')
+                    log('\r Filesystem check: no supported filesystems found\x1b[K')
             else:
                 local_fsck_results = {}
                 log(' Filesystem check skipped: no snapshot available')
@@ -3247,7 +3246,7 @@ def main() -> int:
                     if result.returncode != 0:
                         log(f'  Command failed with exit code {result.returncode}')
                     else:
-                        log(f'  Command completed successfully')
+                        log('  Command completed successfully')
 
     return 0
 
