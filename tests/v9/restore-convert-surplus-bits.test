@@ -1,0 +1,51 @@
+## Test that restore-md and the conversion of v08 meta data leave the bitmap
+## bits past the device end clear.  drbdadm runs repair-md before attach, but
+## "drbdsetup attach" alone does not, and DRBD versions without the fix for it
+## count these bits when they copy a slot.
+##
+## Test layout: flex-internal meta data, la-size-sect 32776: 4097 bits per slot,
+## words 128 and 129 of a slot hold bit 4096 and the bits past the device end.
+## With max-peers 2 slot 0 has them at bytes 1024 and 1032 and the padding
+## starts at 1040; with max-peers 3 slot 2 has them at 1544 and 1556; with
+## max-peers 1 they are at 512 and 516 and the padding starts at 520.
+##
+## The test walks through, in this order:
+##  - restore-md of a dump that sets the whole bitmap area of slot 0, as older
+##    dump-md versions printed it, clears the bits past the device end and
+##    keeps the padding
+##  - restore-md --max-peers adds an all set slot without them
+##  - create-md that converts v08 meta data with --initialize-bitmap=set-all
+##    does not set them
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ bm_bytes_at() { bm_abs=$(drbdmeta --force - v09 "$img" flex-internal dump-superblock --output json 2>/dev/null | jq -r '(.["#meta"].dump_offset + .bm_offset * 512)') && od -An -tx1 -j $((bm_abs + $1)) -N "$2" "$img"; }
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 2 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e "s/^la-size-sect 0;/la-size-sect 32776;/" -e '/^peer\[1\] {/,/^}/{s/bitmap-index -1;/bitmap-index 0;/;s/flags 0x00000000;/flags 0x00010000;/}' -e '/^peer\[2\] {/,/^}/{s/bitmap-index -1;/bitmap-index 1;/;s/flags 0x00000000;/flags 0x00010000;/}' > "$tmpdir/dump.txt"
+$ awk '/^bitmap\[0\] \{/{print; print "    256 times 0xFFFFFFFFFFFFFFFF;"; skip=1; next} skip && /^\}/{skip=0} !skip{print}' "$tmpdir/dump.txt" > "$tmpdir/old.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/old.txt" 2>&1 | grep -e '^Cleared' -e '^Successfully'
+Cleared 63 bitmap bits past the device end
+Successfully restored meta data
+$ bm_bytes_at 1016 32
+ ff ff ff ff 00 00 00 00 01 00 00 00 00 00 00 00
+ 00 00 00 00 00 00 00 00 ff ff ff ff 00 00 00 00
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null > "$tmpdir/two.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md --max-peers 3 "$tmpdir/two.txt" 2>&1 | grep -e '^adding' -e '^Cleared'
+adding bitmap slot 2, all out of sync: no day0 slot to copy
+Cleared 63 bitmap bits past the device end
+$ bm_bytes_at 1536 24
+ 01 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00
+ 00 00 00 00 00 00 00 00
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -f "$img" && truncate -s 16822272 "$img"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v08 "$img" flex-internal create-md >/dev/null 2>&1
+$ drbdmeta --force - v08 "$img" flex-internal dump-md 2>/dev/null | sed -e "s/^la-size-sect 0;/la-size-sect 32776;/" > "$tmpdir/v08.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v08 "$img" flex-internal restore-md "$tmpdir/v08.txt" 2>/dev/null | tail -1
+Successfully restored meta data
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md --initialize-bitmap=set-all 2 2>&1 | grep -e '^marking'
+marking the whole device out-of-sync in the new bitmap (4 KB)
+$ bm_bytes_at 504 24
+ ff ff ff ff ff ff ff ff 01 00 00 00 00 00 00 00
+ ff ff ff ff ff ff ff ff
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -rf "$tmpdir" "$img"

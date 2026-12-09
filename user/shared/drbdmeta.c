@@ -1808,6 +1808,7 @@ static void md_09_to_08_peer(struct md_cpu *md, int keep)
 	md->max_peers = 1;
 }
 
+static unsigned int clear_surplus_bits(struct format *cfg);
 static uint64_t bm_bits_used(uint64_t sectors, unsigned int bm_bytes_per_bit);
 
 /* Write the bitmap area of meta data that is about to be written.
@@ -1875,6 +1876,8 @@ static void initialize_bitmap_after_convert(struct format *cfg)
 	}
 
 	initialize_bitmap(cfg, mode, true);
+	if (mode == IBM_SET_ALL && is_v09(cfg))
+		clear_surplus_bits(cfg);
 }
 
 /* MAYBE DOES DISK WRITES!! */
@@ -5273,6 +5276,13 @@ int verify_dumpfile_or_restore(struct format *cfg, char **argv, int argc, int pa
 	if (parse_only) {
 		printf("input file parsed ok\n");
 		return 0;
+	}
+
+	if (is_v09(cfg)) {
+		unsigned int surplus = clear_surplus_bits(cfg);
+
+		if (surplus)
+			fprintf(stderr, "Cleared %u bitmap bits past the device end\n", surplus);
 	}
 
 	/* The dump carries no activity log, and its flags may say al-clean:

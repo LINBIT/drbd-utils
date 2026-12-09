@@ -24,6 +24,9 @@ Unreleased
  * drbdmeta: dump-md and convert-dump no longer print the padding of the
    bitmap area as bitmap words, and bits-set counts only the bits below
    the device end
+ * drbdmeta: restore-md, and create-md when it converts meta data to v09
+   with an all set bitmap, leave the bitmap bits past the device end
+   clear
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 
