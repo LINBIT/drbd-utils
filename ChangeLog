@@ -18,6 +18,9 @@ Unreleased
    instead of aborting with "buffer overflow detected"
  * drbdmeta: repair-md clears a bitmap UUID in the node's own peer slot;
    drbdadm passes the node-id from the configuration for that
+ * drbdmeta: repair-md, forget-peer and restore-md pick the day0 UUID as
+   DRBD 9.2.21 and 9.3.5 do; repair-md no longer resets all day0 slots
+   to 0 when the last of them holds 0
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 

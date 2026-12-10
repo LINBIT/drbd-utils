@@ -7245,17 +7245,44 @@ static bool is_day0_peer(struct format *cfg, int peer_index, int own_id)
 		!cfg->md.peers[peer_index].flags;
 }
 
+static int count_day0_uuid(struct format *cfg, int own_id, uint64_t uuid)
+{
+	int p, count = 0;
+
+	for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
+		if (is_day0_peer(cfg, p, own_id) &&
+		    (cfg->md.peers[p].bitmap_uuid & ~UUID_PRIMARY) == uuid)
+			count++;
+	}
+	return count;
+}
+
+/* Pick the day0 slot as drbd_day0_node_id() in the kernel does: the UUID that
+ * most day0 slots hold, ignoring 0, and of equally many the older one.
+ * Returns a slot with that UUID, else one at 0, else -1. */
 static int day0_peer_id(struct format *cfg, int own_id)
 {
-	int p;
+	int p, count, best = -1, best_count = 0, unset = -1;
+	uint64_t uuid;
 
-	/* Iterate backwards because a bug in DRBD prior to 9.1.15 may have
-	 * corrupted the first day0 UUIDs. */
-	for (p = DRBD_NODE_ID_MAX - 1; p >= 0; p--) {
-		if (is_day0_peer(cfg, p, own_id))
-			return p;
+	for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
+		if (!is_day0_peer(cfg, p, own_id))
+			continue;
+		uuid = cfg->md.peers[p].bitmap_uuid & ~UUID_PRIMARY;
+		if (!uuid) {
+			if (unset == -1)
+				unset = p;
+			continue;
+		}
+		count = count_day0_uuid(cfg, own_id, uuid);
+		if (best == -1 || count > best_count ||
+		    (count == best_count &&
+		     cfg->md.peers[p].bitmap_dagtag < cfg->md.peers[best].bitmap_dagtag)) {
+			best = p;
+			best_count = count;
+		}
 	}
-	return -1;
+	return best != -1 ? best : unset;
 }
 
 /* Copy bitmap slot "from" of the on-disk bitmap to slot "to", or set all bits
@@ -7390,19 +7417,22 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 	}
 
 	day0_p = day0_peer_id(cfg, own_id);
-	if (day0_p >= 0) {
+	if (day0_p >= 0 && cfg->md.peers[day0_p].bitmap_uuid) {
 		day0_uuid = cfg->md.peers[day0_p].bitmap_uuid;
 
 		for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
 			uint64_t bitmap_uuid = cfg->md.peers[p].bitmap_uuid;
 
-			if (is_day0_peer(cfg, p, own_id) && bitmap_uuid != day0_uuid) {
-				fprintf(stderr, "Peer slot %d has \"day0\" UUID 0x"X64(016)", "
-						"expected 0x"X64(016)"\n",
-						p, bitmap_uuid, day0_uuid);
-				cfg->md.peers[p].bitmap_uuid = day0_uuid;
-				dirty = true;
-			}
+			/* A slot at 0 gets the current UUID at the next UUID rotation. */
+			if (!is_day0_peer(cfg, p, own_id) || !bitmap_uuid ||
+			    (bitmap_uuid & ~UUID_PRIMARY) == (day0_uuid & ~UUID_PRIMARY))
+				continue;
+			fprintf(stderr, "Peer slot %d has \"day0\" UUID 0x"X64(016)", "
+					"expected 0x"X64(016)"\n",
+					p, bitmap_uuid, day0_uuid);
+			cfg->md.peers[p].bitmap_uuid = day0_uuid;
+			cfg->md.peers[p].bitmap_dagtag = cfg->md.peers[day0_p].bitmap_dagtag;
+			dirty = true;
 		}
 	}
 
