@@ -1,0 +1,26 @@
+## Test that "drbdmeta repair-md" picks the day0 UUID as the kernel does: the
+## one most day0 slots hold, never 0. Slot 31 at 0 next to 30 seeded slots must
+## not reset them all to 0. Slots at 0 stay at 0, and a non-zero slot that
+## disagrees with the majority gets the day0 UUID.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16M "$img"
+$ md() { drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal "$@"; }
+$ slot() { md dump-md 2>/dev/null | sed -n "/^peer\[$1\]/,/}/p" | grep bitmap-uuid; }
+$ md create-md 3 >/dev/null 2>&1 </dev/null
+$ for n in $(seq 1 30); do md set-gi --node-id $n :B38B1157C8E61AA6:::: >/dev/null 2>&1 </dev/null; done
+$ md set-gi --node-id 2 :7A1E5D3C9B8F2E14:::: >/dev/null 2>&1 </dev/null
+$ md --node-id=0 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Peer slot 2 has "day0" UUID 0x7A1E5D3C9B8F2E14, expected 0xB38B1157C8E61AA6
+Repairing metadata
+rc=0
+$ slot 1; slot 2; slot 31
+    bitmap-uuid 0xB38B1157C8E61AA6;
+    bitmap-uuid 0xB38B1157C8E61AA6;
+    bitmap-uuid 0x0000000000000000;
+$ md create-md 3 >/dev/null 2>&1 </dev/null
+$ md set-gi --node-id 1 :B38B1157C8E61AA6:::: >/dev/null 2>&1 </dev/null
+$ md --node-id=0 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ slot 1; slot 2
+    bitmap-uuid 0xB38B1157C8E61AA6;
+    bitmap-uuid 0x0000000000000000;
+$ rm -rf "$tmpdir" "$img"
