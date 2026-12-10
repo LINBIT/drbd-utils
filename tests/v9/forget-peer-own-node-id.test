@@ -1,0 +1,17 @@
+## Test that forget-peer refuses the node's own node-id when the meta data
+## records it. There is no peer to forget there, and the day0 UUID it would
+## write into the own slot is a bitmap UUID the kernel sends to its peers.
+## A peer's node-id still works.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16822272 "$img"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal create-md 2 >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | sed -e 's/^node-id -1;/node-id 0;/' > "$tmpdir/dump.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal restore-md "$tmpdir/dump.txt" >/dev/null 2>&1
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null > "$tmpdir/before.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" --node-id=0 - v09 "$img" flex-internal forget-peer 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+node-id 0 is this node's own node-id, not a peer
+rc=10
+$ drbdmeta --force - v09 "$img" flex-internal dump-md 2>/dev/null | cmp - "$tmpdir/before.txt" && echo unchanged
+unchanged
+$ drbdmeta --force --var-lib-drbd "$tmpdir" --node-id=1 - v09 "$img" flex-internal forget-peer 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ rm -rf "$tmpdir" "$img"

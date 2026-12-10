@@ -7503,9 +7503,21 @@ int meta_forget_peer(struct format *cfg, char **argv, int argc)
 	int err;
 	int to_index, from_index = -1, s;
 
+	if (!is_v09(cfg)) {
+		fprintf(stderr, "forget-peer is only supported for v09 meta data\n");
+		return 10;
+	}
+
 	err = cfg->ops->open(cfg);
 	if (err)
 		return -1;
+
+	if (option_node_id == cfg->md.node_id) {
+		fprintf(stderr, "node-id %d is this node's own node-id, not a peer\n",
+			option_node_id);
+		cfg->ops->close(cfg);
+		return 10;
+	}
 
 	day0_p = day0_peer_id(cfg, cfg->md.node_id);
 

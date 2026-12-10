@@ -59,6 +59,7 @@ Unreleased
    bitmap slot, unless the dump text of the slots would exceed 64 MiB
  * drbdmeta: dump-md formats a bitmap without long runs in about half
    the time
+ * drbdmeta: forget-peer refuses the node's own node-id
  * SELinux: allow drbd_t to read /proc/net, so drbdadm adjust finds the
    local IPv6 address when it runs as drbd_t, such as from Pacemaker
  * SELinux: allow drbdadm to reach the DRBD Proxy 4.0 control socket, so
