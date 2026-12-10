@@ -963,6 +963,7 @@ struct meta_cmd {
 	int show_in_usage:1;
 	int node_id_required:1;
 	int modifies_md:1;
+	int node_id_optional:1;
 };
 /* Global command pointer, to be able to change behavior in helper functions
  * based on which top-level command is being processed. */
@@ -1045,7 +1046,7 @@ struct meta_cmd cmds[] = {
 		"{max_peers}",
 		meta_create_md, 1, 0, 1},
 	{"forget-peer", 0, meta_forget_peer, 1, 1, 1},
-	{"repair-md", "[--tentative]", meta_repair_md, 1, 0, 1},
+	{"repair-md", "[--node-id {val}] [--tentative]", meta_repair_md, 1, 0, 1, 1},
 };
 
 /*
@@ -4815,7 +4816,7 @@ void parse_bitmap(struct format *cfg, int parse_only)
 	} while (words == buffer_size / sizeof(*bm));
 }
 
-static int day0_peer_id(struct format *cfg);
+static int day0_peer_id(struct format *cfg, int own_id);
 
 /* Work out where the bitmap slots of the dump go, once every peer entry of the
  * dump has been read.  Without --max-peers they stay where they are. */
@@ -4872,7 +4873,7 @@ static void map_bitmap_slots(struct format *cfg)
 	if (max_peers >= dump_max) {
 		/* The slots of the dump keep their number.  Whoever owns one we
 		 * add has not seen our data: give it the day0 UUID. */
-		day0 = day0_peer_id(cfg);
+		day0 = day0_peer_id(cfg, cfg->md.node_id);
 		for (t = dump_max; t < max_peers; t++) {
 			bitmap_slot_map.new_slots |= 1ULL << t;
 			p = owner[t];
@@ -7234,9 +7235,9 @@ int meta_chk_offline_resize(struct format *cfg, char **argv, int argc)
 	return v08_move_internal_md_after_resize(cfg);
 }
 
-static bool is_day0_peer(struct format *cfg, int peer_index)
+static bool is_day0_peer(struct format *cfg, int peer_index, int own_id)
 {
-	if (peer_index == cfg->md.node_id)
+	if (peer_index == own_id)
 		return false;
 
 	/* Only totally unused slots definitely contain the day0 UUID. */
@@ -7244,14 +7245,14 @@ static bool is_day0_peer(struct format *cfg, int peer_index)
 		!cfg->md.peers[peer_index].flags;
 }
 
-static int day0_peer_id(struct format *cfg)
+static int day0_peer_id(struct format *cfg, int own_id)
 {
 	int p;
 
 	/* Iterate backwards because a bug in DRBD prior to 9.1.15 may have
 	 * corrupted the first day0 UUIDs. */
 	for (p = DRBD_NODE_ID_MAX - 1; p >= 0; p--) {
-		if (is_day0_peer(cfg, p))
+		if (is_day0_peer(cfg, p, own_id))
 			return p;
 	}
 	return -1;
@@ -7292,7 +7293,7 @@ int meta_forget_peer(struct format *cfg, char **argv, int argc)
 	if (err)
 		return -1;
 
-	day0_p = day0_peer_id(cfg);
+	day0_p = day0_peer_id(cfg, cfg->md.node_id);
 
 	/* Like clear_peer_slot() in the kernel: the freed bitmap slot becomes
 	 * a day0 slot, so it has to track all writes since day0.  Copy a slot
@@ -7340,8 +7341,10 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 {
 	int day0_p;
 	uint64_t day0_uuid;
+	int own_id;
 	int p;
 	int err;
+	bool clear_own;
 	bool dirty = false;
 	unsigned int surplus = 0;
 
@@ -7362,14 +7365,38 @@ int meta_repair_md(struct format *cfg, char **argv, int argc)
 				dry_run ? "Found" : "Cleared", surplus);
 	}
 
-	day0_p = day0_peer_id(cfg);
+	/* Before its first attach the meta data carries no node id yet, so
+	 * drbdadm passes the one from the configuration. */
+	own_id = cfg->md.node_id;
+	clear_own = is_v09(cfg);
+	if (clear_own && option_node_id != -1) {
+		if (own_id == -1) {
+			own_id = option_node_id;
+		} else if (own_id != option_node_id) {
+			fprintf(stderr, "Node id %d of the meta data differs from --node-id=%d\n",
+				own_id, option_node_id);
+			clear_own = false;
+		}
+	}
+
+	/* No node tracks itself. A bitmap UUID in its own slot, as written by
+	 * "set-gi --node-id <self>", makes a sync source never finish a resync. */
+	if (clear_own && own_id >= 0 && cfg->md.peers[own_id].bitmap_uuid) {
+		fprintf(stderr, "Own peer slot %d has bitmap UUID 0x"X64(016)", expected 0\n",
+			own_id, cfg->md.peers[own_id].bitmap_uuid);
+		cfg->md.peers[own_id].bitmap_uuid = 0;
+		cfg->md.peers[own_id].bitmap_dagtag = 0;
+		dirty = true;
+	}
+
+	day0_p = day0_peer_id(cfg, own_id);
 	if (day0_p >= 0) {
 		day0_uuid = cfg->md.peers[day0_p].bitmap_uuid;
 
 		for (p = 0; p < DRBD_NODE_ID_MAX; p++) {
 			uint64_t bitmap_uuid = cfg->md.peers[p].bitmap_uuid;
 
-			if (is_day0_peer(cfg, p) && bitmap_uuid != day0_uuid) {
+			if (is_day0_peer(cfg, p, own_id) && bitmap_uuid != day0_uuid) {
 				fprintf(stderr, "Peer slot %d has \"day0\" UUID 0x"X64(016)", "
 						"expected 0x"X64(016)"\n",
 						p, bitmap_uuid, day0_uuid);
@@ -7853,7 +7880,7 @@ int main(int argc, char **argv)
 		    exit(10);
 	}
 
-	if (option_node_id != -1 && !command->node_id_required) {
+	if (option_node_id != -1 && !command->node_id_required && !command->node_id_optional) {
 		fprintf(stderr, "The %s command does not accept the --node-id option\n",
 			command->name);
 		exit(10);

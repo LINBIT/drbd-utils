@@ -1642,6 +1642,8 @@ int _adm_drbdmeta(const struct cfg_ctx *ctx, int flags, char *argument)
 			argv[NA(argc)] = ssprintf("--node-id=%s", ctx->res->me->node_id);
 		else
 			argv[NA(argc)] = ssprintf("--node-id=%s", ctx->conn->peer->node_id);
+	} else if (ctx->cmd == &repair_md_cmd && ctx->res->me->node_id) {
+		argv[NA(argc)] = ssprintf("--node-id=%s", ctx->res->me->node_id);
 	}
 	argv[NA(argc)] = ctx->cmd->name;
 	if (argument)

@@ -12,6 +12,8 @@ Unreleased
    bits that an older apply-al left in the bitmap
  * drbdmeta: apply-al and forget-peer leave these bits clear also when
    they set all bits of a bitmap slot
+ * drbdmeta: repair-md clears a bitmap UUID in the node's own peer slot;
+   drbdadm passes the node-id from the configuration for that
 
 9.36.1
 -----------

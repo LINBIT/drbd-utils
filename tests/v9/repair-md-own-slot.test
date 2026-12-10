@@ -1,0 +1,45 @@
+## Test that "drbdmeta repair-md" clears the bitmap UUID in the node's own peer
+## slot, and does not treat that slot as a day0 slot. The meta data is seeded
+## as "set-gi --node-id <self>" leaves it: node 1 holds a bitmap UUID in its
+## own slot, every other slot holds the day0 UUID.
+##
+## The cleared own slot is no day0 slot: a second run changes nothing. Once
+## the kernel has written node-id 1 to the meta data, --node-id is not needed;
+## a --node-id that differs from it leaves the own slot alone. Fresh meta data
+## without set-gi has all slots at 0 and nothing to repair.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16M "$img"
+$ md() { drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal "$@"; }
+$ slot() { md dump-md 2>/dev/null | sed -n "/^peer\[$1\]/,/}/p" | grep bitmap-uuid; }
+$ seed() { md create-md 3 >/dev/null 2>&1 </dev/null; for n in $(seq 0 31); do if [ $n = 1 ]; then md set-gi --node-id 1 BB299C36625716FE:B38B1157C8E61AA6:::1:1; else md set-gi --node-id $n :B38B1157C8E61AA6::::; fi >/dev/null 2>&1 </dev/null; done; }
+$ seed
+$ md --node-id=1 repair-md --tentative 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Own peer slot 1 has bitmap UUID 0xB38B1157C8E61AA6, expected 0
+rc=255
+$ slot 1
+    bitmap-uuid 0xB38B1157C8E61AA6;
+$ md --node-id=1 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Own peer slot 1 has bitmap UUID 0xB38B1157C8E61AA6, expected 0
+Repairing metadata
+rc=0
+$ slot 1; slot 2
+    bitmap-uuid 0x0000000000000000;
+    bitmap-uuid 0xB38B1157C8E61AA6;
+$ md --node-id=1 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ seed && md dump-md 2>/dev/null | sed -e "s/^node-id -1;/node-id 1;/" > "$tmpdir/dump.txt" && md restore-md "$tmpdir/dump.txt" >/dev/null 2>&1 </dev/null
+$ md --node-id=2 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Node id 1 of the meta data differs from --node-id=2
+rc=0
+$ slot 1; slot 2
+    bitmap-uuid 0xB38B1157C8E61AA6;
+    bitmap-uuid 0xB38B1157C8E61AA6;
+$ md repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Own peer slot 1 has bitmap UUID 0xB38B1157C8E61AA6, expected 0
+Repairing metadata
+rc=0
+$ md create-md 3 >/dev/null 2>&1 </dev/null
+$ md --node-id=1 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+rc=0
+$ slot 1
+    bitmap-uuid 0x0000000000000000;
+$ rm -rf "$tmpdir" "$img"

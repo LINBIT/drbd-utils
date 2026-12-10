@@ -510,6 +510,7 @@
       <varlistentry>
         <term>
           <option>repair-md</option>
+          <arg rep="norepeat"><option>--node-id=</option><replaceable>id</replaceable></arg>
           <arg rep="norepeat"><option>--tentative</option></arg>
         </term>
         <listitem>
@@ -518,6 +519,13 @@
             automatically fixed in a safe manner will be repaired.  When
             <option>--tentative</option> is set, the metadata will only be
             checked, it will not be changed.
+          </para>
+          <para>
+            <option>--node-id</option> names the local node.  The metadata
+            records the node id only after the first attach; until then,
+            <option>repair-md</option> uses this option to find the node's own
+            peer slot and clears a bitmap UUID there.  <command>drbdadm
+            attach</command> passes the node id from the configuration.
           </para>
         </listitem>
       </varlistentry>
