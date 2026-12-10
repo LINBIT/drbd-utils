@@ -7317,9 +7317,10 @@ static bool is_day0_peer(struct format *cfg, int peer_index, int own_id)
 	if (peer_index == own_id)
 		return false;
 
-	/* Only totally unused slots definitely contain the day0 UUID. */
+	/* Only totally unused slots definitely contain the day0 UUID. The
+	 * divergence flag means nothing without a bitmap; 9.2.20 set it there. */
 	return cfg->md.peers[peer_index].bitmap_index == -1 &&
-		!cfg->md.peers[peer_index].flags;
+		!(cfg->md.peers[peer_index].flags & ~MDF_PEER_DIVERGENCE_BITMAP);
 }
 
 static int count_day0_uuid(struct format *cfg, int own_id, uint64_t uuid)

@@ -1,0 +1,30 @@
+## Test that "drbdmeta repair-md" and "forget-peer" count a peer slot without a
+## bitmap as a day0 slot also when it carries MDF_PEER_DIVERGENCE_BITMAP, as the
+## kernel does since 9.2.21 and 9.3.5; DRBD 9.2.20 and 9.3.4 wrote that flag.
+## Slots 1-3 have the flag and hold D, slots 4 and 5 hold Z, slots 6 and 7 D.
+## The day0 UUID is D, five against two, though Z has the lower dagtag. The
+## flag stays on disk; the kernel drops it at attach.
+$ tmpdir=$(mktemp -d) && img=$(mktemp --suffix=.img) && truncate -s 16M "$img"
+$ md() { drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$img" flex-internal "$@"; }
+$ slot() { md dump-md 2>/dev/null | sed -n "/^peer\[$1\]/,/}/p" | grep "bitmap-uuid\|flags" | tr -s ' \n' ' ' | sed 's/ $//'; echo; }
+$ md create-md 3 >/dev/null 2>&1 </dev/null
+$ seed() { md dump-md 2>/dev/null | awk -v first=$1 -v last=$2 -v flagged=$3 '/^peer\[/ { p = substr($1, 6) + 0 } p >= first && p <= last && /bitmap-uuid/ { $0 = "    bitmap-uuid " (p == 4 || p == 5 ? "0x5A5A5A5A5A5A5A5A;" : "0xB38B1157C8E61AA6;") } p >= first && p <= last && /bitmap-dagtag/ { $0 = "    bitmap-dagtag " (p == 4 || p == 5 ? "0x0000000000000100;" : "0x0000000000000200;") } p >= first && p <= flagged && /^    flags/ { $0 = "    flags 0x00000020;" } { print }' > "$tmpdir/dump" && md restore-md "$tmpdir/dump" >/dev/null 2>&1 </dev/null; }
+$ seed 1 7 3
+$ md --node-id=0 repair-md 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Peer slot 4 has "day0" UUID 0x5A5A5A5A5A5A5A5A, expected 0xB38B1157C8E61AA6
+Peer slot 5 has "day0" UUID 0x5A5A5A5A5A5A5A5A, expected 0xB38B1157C8E61AA6
+Repairing metadata
+rc=0
+$ for p in 1 4 6; do slot $p; done
+ bitmap-uuid 0xB38B1157C8E61AA6; flags 0x00000020; # divergence
+ bitmap-uuid 0xB38B1157C8E61AA6; flags 0x00000000;
+ bitmap-uuid 0xB38B1157C8E61AA6; flags 0x00000000;
+$ md create-md 3 >/dev/null 2>&1 </dev/null
+$ seed 2 3 3
+$ md dump-md 2>/dev/null | sed '/^peer\[1\]/,/}/s/bitmap-index -1;/bitmap-index 0;/' > "$tmpdir/dump" && md restore-md "$tmpdir/dump" >/dev/null 2>&1 </dev/null
+$ md --node-id=1 forget-peer 2>&1 | grep -v BLKSSZGET; echo "rc=${PIPESTATUS[0]}"
+Copying day0 bitmap slot 1 to the freed slot 0
+rc=0
+$ slot 1
+ bitmap-uuid 0xB38B1157C8E61AA6; flags 0x00000000;
+$ rm -rf "$tmpdir" "$img"

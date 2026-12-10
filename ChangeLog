@@ -21,6 +21,8 @@ Unreleased
  * drbdmeta: repair-md, forget-peer and restore-md pick the day0 UUID as
    DRBD 9.2.21 and 9.3.5 do; repair-md no longer resets all day0 slots
    to 0 when the last of them holds 0
+ * drbdmeta: repair-md and forget-peer count the day0 slots that DRBD
+   9.2.20 and 9.3.4 marked with the divergence flag
  * drbdmeta: dump-md and convert-dump no longer print the padding of the
    bitmap area as bitmap words, and bits-set counts only the bits below
    the device end
