@@ -4653,11 +4653,18 @@ static void EXP(int expected_token) {
 		md_parse_error(expected_token, tok, NULL);
 }
 
-static int assign_32_of_64bit(int i, uint64_t value, int max_peers)
+/* Whole rows of all slots, so that a window starts with word 0 of slot 0 and
+ * with a low half, and stays 4k aligned on disk. */
+static int bm_window_words(int max_peers)
+{
+	return round_down(buffer_size, 4096 * max_peers) / sizeof(le_u32);
+}
+
+static int64_t assign_32_of_64bit(int64_t i, uint64_t value, int max_peers)
 {
 	le_u32 *bm = on_disk_buffer;
 
-	if (i >= buffer_size / sizeof(*bm))
+	if (i >= bm_window_words(max_peers))
 		return i; // Do no advance i after leaving the window
 
 	if (i >= 0) { // only assign data, while within the window
@@ -4682,17 +4689,17 @@ static struct {
 /* Read the "bitmap[dump_slot]" section of the dump into bitmap slot
  * target_slot of the meta data we are about to write.  A negative target_slot
  * consumes the section without keeping it: --max-peers drops that slot. */
-int parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_slot,
-				 int target_slot, int parse_only)
+int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_slot,
+				     int target_slot, int parse_only)
 {
 	unsigned int max_peers = cfg->md.max_peers;
 	le_u32 *bm = on_disk_buffer;
 	int drop = parse_only || target_slot < 0;
-	int start = target_slot < 0 ? 0 : target_slot;
+	int64_t start = target_slot < 0 ? 0 : target_slot;
 	uint64_t value;
-	int i, times;
+	int64_t i, times;
 
-	i = start - window * (buffer_size / sizeof(*bm));
+	i = start - (int64_t)window * bm_window_words(max_peers);
 
 	if (format_version(cfg) < DRBD_V09)
 		EXP(TK_BM);
@@ -4722,7 +4729,7 @@ int parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_slot,
 			 * "parse_only" functionality without ugly if-branches
 			 * or the maintenance nightmare of code duplication */
 			if (drop) {
-				i += max_peers * (sizeof(value) / sizeof(*bm));
+				i += (int64_t)(max_peers * (sizeof(value) / sizeof(*bm)));
 				break;
 			}
 			value = yylval.u64;
@@ -4736,7 +4743,7 @@ int parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_slot,
 			EXP(TK_U64);
 			EXP(';');
 			if (drop) {
-				i += times * max_peers * (sizeof(value) / sizeof(*bm));
+				i += times * (int64_t)(max_peers * (sizeof(value) / sizeof(*bm)));
 				break;
 			}
 			value = yylval.u64;
@@ -4758,12 +4765,13 @@ break_loop:
 	return i - start;
 }
 
-int parse_bitmap_window(struct format *cfg, int window, int parse_only)
+int64_t parse_bitmap_window(struct format *cfg, int window, int parse_only)
 {
 	unsigned int max_peers = cfg->md.max_peers;
 	le_u32 *bm = on_disk_buffer;
 	const le_u32 all_set = { .le = cpu_to_le32(~0U) };
-	int words = 0, w, s, t, g;
+	int64_t words = 0, w;
+	int s, t, g;
 
 	if (format_version(cfg) < DRBD_V09)
 		return parse_bitmap_window_one_peer(cfg, window, 0, 0, parse_only);
@@ -4790,7 +4798,7 @@ int parse_bitmap_window(struct format *cfg, int window, int parse_only)
 	for (t = 0; t < (int)max_peers; t++) {
 		if (!(bitmap_slot_map.new_slots & (1ULL << t)))
 			continue;
-		for (g = 0; g * max_peers < (unsigned int)words; g++)
+		for (g = 0; (int64_t)g * max_peers < words; g++)
 			bm[g * max_peers + t] = bitmap_slot_map.source < 0 ?
 				all_set : bm[g * max_peers + bitmap_slot_map.source];
 	}
@@ -4804,8 +4812,10 @@ void parse_bitmap(struct format *cfg, int parse_only)
 	off_t bm_max_on_disk_off;
 	long start_pos;
 	int window = 0;
-	int words;
+	int64_t words;
 	int truncated = 0;
+	int window_words = bm_window_words(cfg->md.max_peers);
+	off_t window_off;
 
 	start_pos = ftell(yyin) - my_yy_unscaned_characters();
 
@@ -4816,6 +4826,7 @@ void parse_bitmap(struct format *cfg, int parse_only)
 		yyrestart(yyin);
 
 		words = parse_bitmap_window(cfg, window, parse_only);
+		window_off = cfg->bm_offset + (off_t)window * window_words * sizeof(*bm);
 
 		if (words > 0 && !truncated) {
 			size_t s = words * sizeof(*bm);
@@ -4826,13 +4837,12 @@ void parse_bitmap(struct format *cfg, int parse_only)
 			 * generic, maybe we even need to PAGE align it? */
 			s = ALIGN(s, cfg->md_hard_sect_size);
 			if (parse_only) {
-				c = bm_max_on_disk_off -
-					(cfg->bm_offset + window * buffer_size);
+				c = bm_max_on_disk_off - window_off;
 				if (c > s)
 					c = s;
 			} else
 				c = pwrite_with_limit_or_die(cfg, on_disk_buffer,
-				      s, cfg->bm_offset + window * buffer_size,
+				      s, window_off,
 				      bm_max_on_disk_off,
 				      "meta_restore_md");
 			if (s != c) {
@@ -4847,7 +4857,7 @@ void parse_bitmap(struct format *cfg, int parse_only)
 		}
 
 		window++;
-	} while (words == buffer_size / sizeof(*bm));
+	} while (words == window_words);
 }
 
 static int day0_peer_id(struct format *cfg, int own_id);

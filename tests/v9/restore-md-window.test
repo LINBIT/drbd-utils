@@ -1,0 +1,20 @@
+## Test that "drbdmeta restore-md" writes all of a bitmap area that is larger
+## than its 32 MiB I/O buffer.  31 bitmap slots for 36 GiB of data take 36 MiB.
+## 31 does not divide the buffer, so the second window does not start at slot 0.
+##
+## The dump comes from meta data with all bits set; the meta data it is restored
+## onto has all bits clear.  Every slot has to come back with all bits set.
+$ tmpdir=$(mktemp -d) && src=$(mktemp --suffix=.img) && dst=$(mktemp --suffix=.img)
+$ truncate -s 40G "$src" && truncate -s 40G "$dst"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$src" flex-internal create-md --effective-size 75497472 --initialize-bitmap=set-all 31 2>/dev/null | tail -1
+New drbd meta data block successfully created.
+$ drbdmeta --force - v09 "$src" flex-internal dump-md 2>/dev/null > "$tmpdir/dump.txt"
+$ grep '^# bits-set' "$tmpdir/dump.txt" | sed 's/\[[0-9]*\]//' | sort | uniq -c
+     31 # bits-set 9437184;
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$dst" flex-internal create-md --effective-size 75497472 31 2>/dev/null | tail -1
+New drbd meta data block successfully created.
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$dst" flex-internal restore-md "$tmpdir/dump.txt" 2>/dev/null | tail -1
+Successfully restored meta data
+$ drbdmeta --force - v09 "$dst" flex-internal dump-md 2>/dev/null | grep '^# bits-set' | sed 's/\[[0-9]*\]//' | sort | uniq -c
+     31 # bits-set 9437184;
+$ rm -rf "$tmpdir" "$src" "$dst"
