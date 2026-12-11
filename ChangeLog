@@ -20,6 +20,10 @@ Unreleased
  * drbdsetup: show no longer cuts the description of a TLS key
    (tls-keyring, tls-privkey, tls-certificate) at the first whitespace;
    drbdadm adjust saw a change on every run for such a key
+ * drbdmeta: fix restore-md writing only the first 32 MiB of a larger
+   bitmap area; the bits past it kept their old on-disk value, and with
+   a max-peers that does not divide 32 MiB, bits around the 32 MiB
+   boundary were lost
 
 9.36.1
 -----------
