@@ -23,3 +23,6 @@
 
 /var/run/drbd(/.*)?		gen_context(system_u:object_r:drbd_var_run_t,s0)
 /run/drbd(/.*)?		gen_context(system_u:object_r:drbd_var_run_t,s0)
+
+/var/run/drbd-proxy(-v4)?(/.*)?	gen_context(system_u:object_r:drbd_var_run_t,s0)
+/run/drbd-proxy(-v4)?(/.*)?	gen_context(system_u:object_r:drbd_var_run_t,s0)

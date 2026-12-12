@@ -34,6 +34,7 @@ files_tmp_file(drbd_tmp_t)
 
 require {
 	type debugfs_t;
+	type initrc_t;
 	type kernel_t;
 	type modules_dep_t;
 	type modules_object_t;
@@ -47,6 +48,7 @@ require {
 	class unix_stream_socket all_unix_stream_socket_perms;
 	class system { module_request module_load };
 	class process { noatsecure rlimitinh siginh setpgid };
+	class process2 nnp_transition;
 }
 
 #============= drbd_t ==============
@@ -75,6 +77,12 @@ manage_dirs_pattern(drbd_t, drbd_var_run_t, drbd_var_run_t)
 manage_files_pattern(drbd_t, drbd_var_run_t, drbd_var_run_t)
 manage_lnk_files_pattern(drbd_t, drbd_var_run_t, drbd_var_run_t)
 files_pid_filetrans(drbd_t, drbd_var_run_t, { file dir })
+
+# drbdadm runs drbd-proxy-ctl, which connects to the DRBD Proxy control socket.
+stream_connect_pattern(drbd_t, drbd_var_run_t, drbd_var_run_t, unconfined_service_t)
+
+# drbd-proxy.service runs drbdadm from a shell under NoNewPrivileges.
+allow initrc_t drbd_t:process2 nnp_transition;
 
 manage_files_pattern(drbd_t, drbd_lock_t, drbd_lock_t)
 files_lock_filetrans(drbd_t, drbd_lock_t, file)

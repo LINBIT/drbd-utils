@@ -55,6 +55,8 @@ Unreleased
    in a dump; restore-md accepted it and moved the following bits
  * SELinux: allow drbd_t to read /proc/net, so drbdadm adjust finds the
    local IPv6 address when it runs as drbd_t, such as from Pacemaker
+ * SELinux: allow drbdadm to reach the DRBD Proxy 4.0 control socket, so
+   proxy-up, proxy-down and adjust work when drbdadm runs as drbd_t
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 
