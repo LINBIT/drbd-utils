@@ -46,6 +46,9 @@ Unreleased
    bitmap area; the bits past it kept their old on-disk value, and with
    a max-peers that does not divide 32 MiB, bits around the 32 MiB
    boundary were lost
+ * drbdmeta: fix verify-dump, and restore-md with --max-peers dropping a
+   slot, crashing with a segmentation fault on a bitmap area larger than
+   32 MiB
 
  * WinDRBD: support for "drbd2" netlink family. "drbd" is still supported.
 
