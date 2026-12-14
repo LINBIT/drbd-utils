@@ -2872,7 +2872,23 @@ static bool fprintf_bm_eol(FILE *f, uint64_t i, int peer_nr, const char* indent)
 	if ((i & 63) == peer_nr)
 		return fprintf(f, "\n%s   # at %llukB\n%s   ", indent,
 			       (128LLU * (i - peer_nr)), indent) >= 0;
-	return fprintf(f, "\n%s   ", indent) >= 0;
+	return fputc('\n', f) != EOF && fputs(indent, f) != EOF && fputs("   ", f) != EOF;
+}
+
+/* fprintf(f, " 0x%08X%08X;", hi, lo), without the cost of fprintf() for each
+ * word of a bitmap without long runs */
+static bool fprintf_bm_word(FILE *f, uint32_t hi, uint32_t lo)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	char buf[20] = " 0x";
+	int k;
+
+	for (k = 0; k < 8; k++) {
+		buf[3 + k] = hex[(hi >> (28 - 4 * k)) & 15];
+		buf[11 + k] = hex[(lo >> (28 - 4 * k)) & 15];
+	}
+	buf[19] = ';';
+	return fwrite(buf, 1, sizeof(buf), f) == sizeof(buf);
 }
 
 /* le_u64, because we want to be able to hexdump it reliably
@@ -2970,8 +2986,7 @@ static void fprintf_bm_chunk(struct bm_dump_slot *s, const le_u32 *bm,
 		ASSERT(i < n_buffer);
 		if (((i / max_peers) & 1) == 0)
 			s->lw = bm[i];
-		else if (fprintf(f, " 0x%08X%08X;", le32_to_cpu(bm[i].le),
-				 le32_to_cpu(s->lw.le)) < 0)
+		else if (!fprintf_bm_word(f, le32_to_cpu(bm[i].le), le32_to_cpu(s->lw.le)))
 			s->failed = true;
 		s->bits_set += generic_hweight32(bm[i].le);
 		r += max_peers;
