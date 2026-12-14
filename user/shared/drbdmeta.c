@@ -4663,9 +4663,12 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 	int drop = parse_only || target_slot < 0;
 	int64_t start = target_slot < 0 ? 0 : target_slot;
 	uint64_t value;
-	int64_t i, times;
+	int64_t window_words = bm_window_words(max_peers);
+	/* 32 bit words of the bitmap area per 64 bit word of one slot */
+	int64_t step = max_peers * (sizeof(value) / sizeof(*bm));
+	int64_t i, times, skip;
 
-	i = start - (int64_t)window * bm_window_words(max_peers);
+	i = start - (int64_t)window * window_words;
 
 	if (format_version(cfg) < DRBD_V09)
 		EXP(TK_BM);
@@ -4695,7 +4698,7 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 			 * "parse_only" functionality without ugly if-branches
 			 * or the maintenance nightmare of code duplication */
 			if (drop) {
-				i += (int64_t)(max_peers * (sizeof(value) / sizeof(*bm)));
+				i += step;
 				break;
 			}
 			value = yylval.u64;
@@ -4709,11 +4712,20 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 			EXP(TK_U64);
 			EXP(';');
 			if (drop) {
-				i += times * (int64_t)(max_peers * (sizeof(value) / sizeof(*bm)));
+				i += times * step;
 				break;
 			}
 			value = yylval.u64;
-			while(times--) {
+			/* Step over the repeats that lie before the window, and stop
+			 * at its end: each window parses the whole dump again. */
+			if (i < 0) {
+				skip = (-i + step - 1) / step;
+				if (skip > times)
+					skip = times;
+				i += skip * step;
+				times -= skip;
+			}
+			while (times-- > 0 && i < window_words) {
 				i = assign_32_of_64bit(i, value, max_peers);
 				i = assign_32_of_64bit(i, value, max_peers);
 			}
@@ -4728,8 +4740,8 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 	}
 break_loop:
 	/* A slot we only skip over is not stopped at the window end. */
-	if (i - start > bm_window_words(max_peers))
-		return bm_window_words(max_peers);
+	if (i - start > window_words)
+		return window_words;
 	return i - start;
 }
 
