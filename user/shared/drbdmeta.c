@@ -2879,7 +2879,7 @@ static void fprintf_bm_eol(FILE *f, uint64_t i, int peer_nr, const char* indent)
  * regardless of sizeof(long) */
 /* 32 bit words of the bitmap area that belong to a slot; in v09 the padding of
  * the area to a full 4k block belongs to none. */
-static unsigned int bm_words_in_slots(const struct format *cfg)
+static uint64_t bm_words_in_slots(const struct format *cfg)
 {
 	const uint64_t area = cfg->bm_bytes / sizeof(le_u32);
 	uint64_t slots;
@@ -2898,12 +2898,12 @@ static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* ind
 	le_u32 const *bm = on_disk_buffer;
 	le_u32 cw; /* current word for rl encoding */
 	le_u32 lw = {0}; /* low word for 64 bit output */
-	const unsigned int n = bm_words_in_slots(cfg);
+	const uint64_t n = bm_words_in_slots(cfg);
 	unsigned int max_peers = cfg->md.max_peers;
-	unsigned int count = 0;
-	unsigned int bits_set = 0;
+	uint64_t count = 0;
+	uint64_t bits_set = 0;
 	unsigned int n_buffer = 0;
-	unsigned int r; /* real offset */
+	uint64_t r; /* real offset */
 	unsigned int i; /* in-buffer offset */
 	unsigned int j;
 
@@ -2934,7 +2934,7 @@ static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* ind
 		/* need to read on first iteration,
 		 * and on buffer wrap */
 		if (i * sizeof(*bm) >= max_chunk_size) {
-			size_t chunk;
+			uint64_t chunk;
 			i -= max_chunk_size / sizeof(*bm);
 		start:
 			chunk = ALIGN((n - round_down(r, max_peers)) * sizeof(*bm), cfg->md_hard_sect_size);
@@ -2968,7 +2968,7 @@ next:
 					continue;
 			}
 			if (count) {
-				fprintf(f, " %u times 0x%08X%08X;",
+				fprintf(f, " "U64" times 0x%08X%08X;",
 					count / 2, le32_to_cpu(cw.le), le32_to_cpu(cw.le));
 				bits_set += count * generic_hweight32(cw.le);
 				count = 0;
