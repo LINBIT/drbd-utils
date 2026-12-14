@@ -4727,7 +4727,9 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 		}
 	}
 break_loop:
-
+	/* A slot we only skip over is not stopped at the window end. */
+	if (i - start > bm_window_words(max_peers))
+		return bm_window_words(max_peers);
 	return i - start;
 }
 
