@@ -55,6 +55,9 @@ Unreleased
    in a dump; restore-md accepted it and moved the following bits
  * drbdmeta: fix dump-md on a bitmap area larger than 16 GiB (16 TiB of
    data with 31 peers): the word count and bits-set wrapped at 32 bit
+ * drbdmeta: dump-md reads the bitmap area once instead of once per
+   bitmap slot; for a bitmap without long runs, whose dump text would
+   exceed 64 MiB, it still reads it once per slot
  * SELinux: allow drbd_t to read /proc/net, so drbdadm adjust finds the
    local IPv6 address when it runs as drbd_t, such as from Pacemaker
  * SELinux: allow drbdadm to reach the DRBD Proxy 4.0 control socket, so

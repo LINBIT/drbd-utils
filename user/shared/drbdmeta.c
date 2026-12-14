@@ -344,7 +344,7 @@ bool confirmed(const char *text)
  * I chose a big buffer hopefully large enough to hold the whole activity log,
  * even with "large" number of stripes and stripe sizes.
  *
- * If you chose to change buffer_size, double check also fprintf_bm(),
+ * If you chose to change buffer_size, double check also fprintf_bm_chunk(),
  * and how it calculates its chunk size.
  */
 const size_t buffer_size = 32 * 1024 * 1024;
@@ -2867,12 +2867,12 @@ unsigned long bm_bytes(const struct md_cpu * const md, uint64_t sectors)
 	return ALIGN(bm_bits / 8 * md->max_peers, 4096);
 }
 
-static void fprintf_bm_eol(FILE *f, uint64_t i, int peer_nr, const char* indent)
+static bool fprintf_bm_eol(FILE *f, uint64_t i, int peer_nr, const char* indent)
 {
 	if ((i & 63) == peer_nr)
-		fprintf(f, "\n%s   # at %llukB\n%s   ", indent, (128LLU * (i - peer_nr)), indent);
-	else
-		fprintf(f, "\n%s   ", indent);
+		return fprintf(f, "\n%s   # at %llukB\n%s   ", indent,
+			       (128LLU * (i - peer_nr)), indent) >= 0;
+	return fprintf(f, "\n%s   ", indent) >= 0;
 }
 
 /* le_u64, because we want to be able to hexdump it reliably
@@ -2891,21 +2891,39 @@ static uint64_t bm_words_in_slots(const struct format *cfg)
 	return slots < area ? slots : area;
 }
 
-static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* indent)
+/* Where dump-md is in printing one bitmap slot.  The words of all slots
+ * interleave on disk, so one read of the bitmap area serves every slot. */
+struct bm_dump_slot {
+	FILE *f;		/* NULL: dropped from this pass */
+	bool in_memory;		/* f is an open_memstream() of text, len */
+	bool failed;		/* a write to f failed; glibc sets no ferror() */
+	char *text;
+	size_t len;
+	int peer_nr;
+	unsigned int i;		/* in-buffer offset */
+	uint64_t r;		/* real offset */
+	uint64_t count;		/* 32 bit words in the current run */
+	uint64_t bits_set;
+	le_u32 cw;		/* current word for rl encoding */
+	le_u32 lw;		/* low word for 64 bit output */
+};
+
+/* The text of the slots that wait in memory, projected to the whole area and
+ * checked after each chunk; past it, they get a pass of their own. */
+#define BM_DUMP_IN_MEMORY_MAX (64 << 20)
+
+/* Print what the chunk in bm holds of one slot.  Returns when the slot is
+ * complete, or with s->i where the next chunk continues. */
+static void fprintf_bm_chunk(struct bm_dump_slot *s, const le_u32 *bm,
+			     unsigned int n_buffer, unsigned int chunk_words,
+			     uint64_t n, unsigned int max_peers, const char *indent)
 {
 	const int WPL = 8;
-	off_t bm_on_disk_off = cfg->bm_offset;
-	le_u32 const *bm = on_disk_buffer;
-	le_u32 cw; /* current word for rl encoding */
-	le_u32 lw = {0}; /* low word for 64 bit output */
-	const uint64_t n = bm_words_in_slots(cfg);
-	unsigned int max_peers = cfg->md.max_peers;
-	uint64_t count = 0;
-	uint64_t bits_set = 0;
-	unsigned int n_buffer = 0;
-	uint64_t r; /* real offset */
-	unsigned int i; /* in-buffer offset */
+	const int peer_nr = s->peer_nr;
+	FILE *f = s->f;
+	unsigned int i = s->i;
 	unsigned int j;
+	uint64_t r = s->r;
 
 	/*
 	 * The code below is a bit "funky" (ugly, unreadable, not only) with
@@ -2916,84 +2934,134 @@ static void fprintf_bm(FILE *f, struct format *cfg, int peer_nr, const char* ind
 	 * IO-size should be a multiple of 4k anyways (because of O_DIRECT),
 	 * align on 4k * max_peers seems to be an easy enough fix for said confusion.
 	 * If you change buffer_size, double check this hackish reasoning as well. */
-	const size_t max_chunk_size = round_down(buffer_size, 4096 * max_peers);
-
-	ASSERT(buffer_size >= DRBD_PEERS_MAX * 4096);
-	ASSERT(max_chunk_size);
-
-	i = peer_nr;
-	r = peer_nr;
-	cw.le = 0; /* silence compiler warning */
-	fprintf(f, "{");
-
-
-	if (r < n)
-		goto start;
-
-	while (r < n) {
-		/* need to read on first iteration,
-		 * and on buffer wrap */
-		if (i * sizeof(*bm) >= max_chunk_size) {
-			uint64_t chunk;
-			i -= max_chunk_size / sizeof(*bm);
-		start:
-			chunk = ALIGN((n - round_down(r, max_peers)) * sizeof(*bm), cfg->md_hard_sect_size);
-			if (chunk > max_chunk_size)
-				chunk = max_chunk_size;
-			ASSERT(chunk);
-			pread_or_die(cfg, on_disk_buffer,
-				chunk, bm_on_disk_off, "fprintf_bm");
-			bm_on_disk_off += chunk;
-
-			n_buffer = chunk / sizeof(*bm);
-		}
-next:
+	while (r < n && i < chunk_words) {
 		ASSERT(i < n_buffer);
-		if (count == 0) cw = bm[i];
+		if (s->count == 0)
+			s->cw = bm[i];
 		if (i % (WPL * max_peers) == peer_nr) {
-			if (!count)
-				fprintf_bm_eol(f, r, peer_nr, indent);
+			if (!s->count && !fprintf_bm_eol(f, r, peer_nr, indent))
+				s->failed = true;
 
 			/* j = i, because it may be continuation after buffer wrap */
 			/* the buffer may extend past n, a run must not */
-			for (j = i; j < n_buffer && r + (j - i) < n && cw.le == bm[j].le; j += max_peers)
+			for (j = i; j < n_buffer && r + (j - i) < n && s->cw.le == bm[j].le; j += max_peers)
 				;
 			unsigned int tmp = round_down(j / max_peers - i / max_peers, WPL);
 
 			if (tmp > WPL) {
-				count += tmp;
+				s->count += tmp;
 				r += tmp * max_peers;
 				i += tmp * max_peers;
 				if (j >= n_buffer && r < n)
 					continue;
 			}
-			if (count) {
-				fprintf(f, " "U64" times 0x%08X%08X;",
-					count / 2, le32_to_cpu(cw.le), le32_to_cpu(cw.le));
-				bits_set += count * generic_hweight32(cw.le);
-				count = 0;
+			if (s->count) {
+				if (fprintf(f, " "U64" times 0x%08X%08X;", s->count / 2,
+					    le32_to_cpu(s->cw.le), le32_to_cpu(s->cw.le)) < 0)
+					s->failed = true;
+				s->bits_set += s->count * generic_hweight32(s->cw.le);
+				s->count = 0;
 				if (r >= n)
 					break;
-				/* don't "continue;", we may have not advanced i after buffer wrap,
-				 * so that would be treated as an other buffer wrap */
-				goto next;
+				/* i may not have advanced: print from here on */
+				continue;
 			}
 		}
 		ASSERT(i < n_buffer);
 		if (((i / max_peers) & 1) == 0)
-			lw = bm[i];
-		else
-			fprintf(f, " 0x%08X%08X;", le32_to_cpu(bm[i].le), le32_to_cpu(lw.le));
-		bits_set += generic_hweight32(bm[i].le);
+			s->lw = bm[i];
+		else if (fprintf(f, " 0x%08X%08X;", le32_to_cpu(bm[i].le),
+				 le32_to_cpu(s->lw.le)) < 0)
+			s->failed = true;
+		s->bits_set += generic_hweight32(bm[i].le);
 		r += max_peers;
 		i += max_peers;
 	}
-	fprintf(f, "\n%s}\n", indent);
-	cfg->bits_set = bits_set;
+	s->r = r;
+	s->i = r < n ? i - chunk_words : i;
+}
+
+static void bm_dump_drop(struct bm_dump_slot *s)
+{
+	fclose(s->f);
+	free(s->text);
+	s->f = NULL;
+	s->text = NULL;
+}
+
+/* Drop the slots in memory from this pass once their text, projected from the
+ * done words of n to all of them, exceeds BM_DUMP_IN_MEMORY_MAX.  A slot whose
+ * stream failed is dropped as well. */
+static void bm_dump_in_memory(struct bm_dump_slot *slots, int nr, uint64_t done, uint64_t n)
+{
+	size_t total = 0;
+	int k;
+
+	for (k = 0; k < nr; k++) {
+		if (!slots[k].in_memory || !slots[k].f)
+			continue;
+		if (fflush(slots[k].f) || ferror(slots[k].f) || slots[k].failed) {
+			bm_dump_drop(&slots[k]);
+			continue;
+		}
+		total += slots[k].len;
+	}
+	if ((double)total * n / done <= BM_DUMP_IN_MEMORY_MAX)
+		return;
+	for (k = 0; k < nr; k++)
+		if (slots[k].in_memory && slots[k].f)
+			bm_dump_drop(&slots[k]);
+}
+
+/* Print the bitmap slots in slots[] in one read of the bitmap area, each to
+ * its own FILE. */
+static void fprintf_bm_slots(struct format *cfg, struct bm_dump_slot *slots, int nr,
+			     const char *indent)
+{
+	const unsigned int max_peers = cfg->md.max_peers;
+	const uint64_t n = bm_words_in_slots(cfg);
+	/* whole rows of all slots, see fprintf_bm_chunk() */
+	const size_t max_chunk_size = round_down(buffer_size, 4096 * max_peers);
+	const unsigned int chunk_words = max_chunk_size / sizeof(le_u32);
+	off_t bm_on_disk_off = cfg->bm_offset;
+	uint64_t chunk_start;
+	int k;
+
+	ASSERT(buffer_size >= DRBD_PEERS_MAX * 4096);
+	ASSERT(max_chunk_size);
+
+	for (k = 0; k < nr; k++) {
+		slots[k].i = slots[k].peer_nr;
+		slots[k].r = slots[k].peer_nr;
+		slots[k].count = 0;
+		slots[k].bits_set = 0;
+		slots[k].cw.le = 0;
+		slots[k].lw.le = 0;
+		slots[k].failed = slots[k].f && fprintf(slots[k].f, "{") < 0;
+	}
+
+	for (chunk_start = 0; chunk_start < n; chunk_start += chunk_words) {
+		uint64_t chunk = ALIGN((n - chunk_start) * sizeof(le_u32), cfg->md_hard_sect_size);
+
+		if (chunk > max_chunk_size)
+			chunk = max_chunk_size;
+		pread_or_die(cfg, on_disk_buffer, chunk, bm_on_disk_off, "fprintf_bm_slots");
+		bm_on_disk_off += chunk;
+
+		for (k = 0; k < nr; k++)
+			if (slots[k].f)
+				fprintf_bm_chunk(&slots[k], on_disk_buffer, chunk / sizeof(le_u32),
+						 chunk_words, n, max_peers, indent);
+		bm_dump_in_memory(slots, nr, chunk_start + chunk / sizeof(le_u32), n);
+	}
+
+	for (k = 0; k < nr; k++)
+		if (slots[k].f && fprintf(slots[k].f, "\n%s}\n", indent) < 0)
+			slots[k].failed = true;
 }
 
 /* Print bitmap slot "peer_nr" of a bitmap area that is in memory rather than on
- * disk, the way fprintf_bm() prints one that is on disk.  "n" counts the 32 bit
+ * disk, the way fprintf_bm_slots() prints one that is on disk.  "n" counts the 32 bit
  * words of the whole area, which interleaves the slots word by word. */
 static void fprintf_bm_mem(FILE *f, const le_u32 *bm, uint64_t n,
 			   unsigned int max_peers, unsigned int peer_nr,
@@ -3037,6 +3105,9 @@ static void fprintf_bm_mem(FILE *f, const le_u32 *bm, uint64_t n,
 void printf_bm(struct format *cfg)
 {
 	unsigned int surplus[DRBD_PEERS_MAX] = { 0 };
+	struct bm_dump_slot slots[DRBD_PEERS_MAX] = { 0 };
+	int max_peers = cfg->md.max_peers;
+	bool ok;
 	int i;
 
 	switch (format_version(cfg)) {
@@ -3045,18 +3116,41 @@ void printf_bm(struct format *cfg)
 	case DRBD_V07:
 	case DRBD_V08:
 		printf("bm ");
-		fprintf_bm(stdout, cfg, 0, "");
+		slots[0].f = stdout;
+		fprintf_bm_slots(cfg, slots, 1, "");
+		cfg->bits_set = slots[0].bits_set;
 		break;
 	case DRBD_V09:
 		/* One count per slot, without the bits past the device end that the
 		 * dump still shows in the last word; cfg->bits_set holds the last slot's. */
-		ASSERT(cfg->md.max_peers <= DRBD_PEERS_MAX);
+		ASSERT(max_peers <= DRBD_PEERS_MAX);
 		surplus_bits(cfg, surplus, false);
-		for (i = 0; i < cfg->md.max_peers; i++) {
-			printf("bitmap[%d] ", i);
-			fprintf_bm(stdout, cfg, i, "");
-			printf("# bits-set[%d] "U64";\n", i, cfg->bits_set - surplus[i]);
+		/* Slot 0 prints as it goes; the others wait in memory for their turn. */
+		for (i = 0; i < max_peers; i++) {
+			slots[i].peer_nr = i;
+			slots[i].f = i ? open_memstream(&slots[i].text, &slots[i].len) : stdout;
+			slots[i].in_memory = i && slots[i].f;
 		}
+		printf("bitmap[0] ");
+		fprintf_bm_slots(cfg, slots, max_peers, "");
+		for (i = 0; i < max_peers; i++) {
+			if (i) {
+				printf("bitmap[%d] ", i);
+				ok = slots[i].f && !slots[i].failed && !ferror(slots[i].f);
+				if (slots[i].f && fclose(slots[i].f))
+					ok = false;
+				if (ok)
+					fwrite(slots[i].text, 1, slots[i].len, stdout);
+				free(slots[i].text);
+				if (!ok) {
+					slots[i].f = stdout;
+					slots[i].in_memory = false;
+					fprintf_bm_slots(cfg, &slots[i], 1, "");
+				}
+			}
+			printf("# bits-set[%d] "U64";\n", i, slots[i].bits_set - surplus[i]);
+		}
+		cfg->bits_set = slots[max_peers - 1].bits_set;
 		break;
 	case DRBD_UNKNOWN:
 		fprintf(stderr, "BUG in %s().\n", __FUNCTION__);
