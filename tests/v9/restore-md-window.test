@@ -11,6 +11,9 @@
 ## A repeat count longer than the slot must not keep them going, also when the
 ## bitmap area ends exactly at a window end (one slot, 64 MiB), and a count
 ## below 1 is a parse error.
+##
+## restore-md lexes the dump once per window; an error after the bitmap
+## sections must still name the line of the dump it is in.
 $ tmpdir=$(mktemp -d) && src=$(mktemp --suffix=.img) && dst=$(mktemp --suffix=.img)
 $ truncate -s 40G "$src" && truncate -s 40G "$dst"
 $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$src" flex-internal create-md --effective-size 75497472 --initialize-bitmap=set-all 31 2>/dev/null | tail -1
@@ -45,4 +48,7 @@ Successfully restored meta data
 $ sed '0,/147456 times/s//-5 times/' "$tmpdir/dump.txt" > "$tmpdir/neg.txt"
 $ drbdmeta --force - v09 "$src" flex-internal verify-dump "$tmpdir/neg.txt" 2>&1 | grep '^Parse error'
 Parse error in line 231: repeat count -5 is not positive
+$ sed '$a garbage' "$tmpdir/dump.txt" > "$tmpdir/garbage.txt"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$dst" flex-internal restore-md "$tmpdir/garbage.txt" 2>&1 | grep '^Parse error'
+Parse error in line 384: end of file expected
 $ rm -rf "$tmpdir" "$src" "$dst" "$one"

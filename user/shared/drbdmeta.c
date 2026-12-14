@@ -4834,18 +4834,21 @@ void parse_bitmap(struct format *cfg, int parse_only)
 	le_u32 *bm = on_disk_buffer;
 	off_t bm_max_on_disk_off;
 	long start_pos;
+	int start_lineno;
 	int window = 0;
 	int64_t words;
 	int window_words = bm_window_words(cfg->md.max_peers);
 	off_t window_off;
 
 	start_pos = ftell(yyin) - my_yy_unscaned_characters();
+	start_lineno = yylineno;
 
 	bm_max_on_disk_off = cfg->bm_offset + ALIGN(cfg->bm_bytes, 4096);
 
 	do {
 		fseek(yyin, start_pos, SEEK_SET);
 		yyrestart(yyin);
+		yylineno = start_lineno;
 
 		words = parse_bitmap_window(cfg, window, parse_only);
 		/* Every window parses each section up to its closing brace, so
