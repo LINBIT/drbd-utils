@@ -29,6 +29,8 @@ Unreleased
    32 MiB
  * drbdmeta: restore-md and verify-dump reject a repeat count below 1
    in a dump; restore-md accepted it and moved the following bits
+ * SELinux: allow drbd_t to read /proc/net, so drbdadm adjust finds the
+   local IPv6 address when it runs as drbd_t, such as from Pacemaker
 
 9.36.1
 -----------
