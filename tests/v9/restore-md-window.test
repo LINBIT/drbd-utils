@@ -1,12 +1,16 @@
 ## Test that "drbdmeta restore-md" writes all of a bitmap area that is larger
-## than its 32 MiB I/O buffer.  31 bitmap slots for 36 GiB of data take 36 MiB.
-## 31 does not divide the buffer, so the second window does not start at slot 0.
+## than its 32 MiB I/O buffer.  31 bitmap slots for 36 GiB of data take 34.9
+## MiB.  A window of the whole buffer would start inside a row of slots.
 ##
 ## The dump comes from meta data with all bits set; the meta data it is restored
 ## onto has all bits clear.  Every slot has to come back with all bits set.
 ##
 ## verify-dump and restore-md --max-peers 30 skip over a slot's section, past
 ## the end of the window.
+##
+## A repeat count longer than the slot must not keep them going, also when the
+## bitmap area ends exactly at a window end (one slot, 64 MiB), and a count
+## below 1 is a parse error.
 $ tmpdir=$(mktemp -d) && src=$(mktemp --suffix=.img) && dst=$(mktemp --suffix=.img)
 $ truncate -s 40G "$src" && truncate -s 40G "$dst"
 $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$src" flex-internal create-md --effective-size 75497472 --initialize-bitmap=set-all 31 2>/dev/null | tail -1
@@ -26,4 +30,19 @@ $ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$dst" flex-internal restore-m
 Successfully restored meta data
 $ drbdmeta --force - v09 "$dst" flex-internal dump-md 2>/dev/null | grep '^# bits-set' | sed 's/\[[0-9]*\]//' | sort | uniq -c
      30 # bits-set 9437184;
-$ rm -rf "$tmpdir" "$src" "$dst"
+$ sed '0,/147456 times/s//999999999999999999 times/' "$tmpdir/dump.txt" > "$tmpdir/huge.txt"
+$ timeout 60 drbdmeta --force - v09 "$src" flex-internal verify-dump "$tmpdir/huge.txt" 2>/dev/null | tail -1
+input file parsed ok
+$ timeout 60 drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$dst" flex-internal restore-md "$tmpdir/huge.txt" 2>/dev/null | tail -1
+Successfully restored meta data
+$ one=$(mktemp --suffix=.img) && truncate -s 2100G "$one"
+$ drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$one" flex-internal create-md --effective-size 4294967296 1 2>/dev/null | tail -1
+New drbd meta data block successfully created.
+$ drbdmeta --force - v09 "$one" flex-internal dump-md 2>/dev/null | sed '0,/8388608 times/s//999999999999999999 times/' > "$tmpdir/huge1.txt"
+$ timeout 60 drbdmeta --force --var-lib-drbd "$tmpdir" - v09 "$one" flex-internal restore-md "$tmpdir/huge1.txt" 2>&1 | tail -2
+Bitmap info too large, truncated!
+Successfully restored meta data
+$ sed '0,/147456 times/s//-5 times/' "$tmpdir/dump.txt" > "$tmpdir/neg.txt"
+$ drbdmeta --force - v09 "$src" flex-internal verify-dump "$tmpdir/neg.txt" 2>&1 | grep '^Parse error'
+Parse error in line 231: repeat count -5 is not positive
+$ rm -rf "$tmpdir" "$src" "$dst" "$one"

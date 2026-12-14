@@ -4742,11 +4742,20 @@ int64_t parse_bitmap_window_one_peer(struct format *cfg, int window, int dump_sl
 			break;
 		case TK_NUM:
 			times = yylval.u64;
+			if (times < 1) {
+				fprintf(stderr, "Parse error in line %u: "
+					"repeat count %lld is not positive\n",
+					yylineno, (long long)times);
+				exit(10);
+			}
 			EXP(TK_TIMES);
 			EXP(TK_U64);
 			EXP(';');
 			if (drop) {
-				i += times * step;
+				/* Stop at the window end, as a kept slot does;
+				 * then times * step cannot overflow. */
+				skip = i < window_words ? (window_words - i + step - 1) / step : 0;
+				i += (times < skip ? times : skip) * step;
 				break;
 			}
 			value = yylval.u64;
@@ -4827,7 +4836,6 @@ void parse_bitmap(struct format *cfg, int parse_only)
 	long start_pos;
 	int window = 0;
 	int64_t words;
-	int truncated = 0;
 	int window_words = bm_window_words(cfg->md.max_peers);
 	off_t window_off;
 
@@ -4840,9 +4848,13 @@ void parse_bitmap(struct format *cfg, int parse_only)
 		yyrestart(yyin);
 
 		words = parse_bitmap_window(cfg, window, parse_only);
+		/* Every window parses each section up to its closing brace, so
+		 * one window checks the whole dump. */
+		if (parse_only)
+			break;
 		window_off = cfg->bm_offset + (off_t)window * window_words * sizeof(*bm);
 
-		if (words > 0 && !truncated) {
+		if (words > 0) {
 			size_t s = words * sizeof(*bm);
 			size_t c;
 
@@ -4850,23 +4862,16 @@ void parse_bitmap(struct format *cfg, int parse_only)
 			/* need to sector-align this for O_DIRECT. to be
 			 * generic, maybe we even need to PAGE align it? */
 			s = ALIGN(s, cfg->md_hard_sect_size);
-			if (parse_only) {
-				c = bm_max_on_disk_off - window_off;
-				if (c > s)
-					c = s;
-			} else
-				c = pwrite_with_limit_or_die(cfg, on_disk_buffer,
+			/* A dump longer than the bitmap area can fill a window
+			 * that starts at its end. */
+			c = window_off >= bm_max_on_disk_off ? 0 :
+				pwrite_with_limit_or_die(cfg, on_disk_buffer,
 				      s, window_off,
 				      bm_max_on_disk_off,
 				      "meta_restore_md");
 			if (s != c) {
 				fprintf(stderr, "Bitmap info too large, truncated!\n");
-				/* If the bitmap info was truncated, there will
-				 * be garbage, still, and the EXP(0) below would
-				 * crap out.  "Drain" that garbage here,
-				 * while still checking for parse errors.
-				 */
-				truncated = 1;
+				break;
 			}
 		}
 
