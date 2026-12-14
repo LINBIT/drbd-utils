@@ -27,6 +27,8 @@ Unreleased
  * drbdmeta: fix verify-dump, and restore-md with --max-peers dropping a
    slot, crashing with a segmentation fault on a bitmap area larger than
    32 MiB
+ * drbdmeta: restore-md and verify-dump reject a repeat count below 1
+   in a dump; restore-md accepted it and moved the following bits
 
 9.36.1
 -----------
