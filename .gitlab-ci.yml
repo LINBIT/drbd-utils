@@ -127,6 +127,35 @@ check-changelog:
       echo
       exit 1
 
+# Every merge request has a milestone, so that it is clear which release
+# a change went into.
+check-milestone:
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  image: alpine:3
+  needs: []
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      if [ -n "$CI_MERGE_REQUEST_MILESTONE" ]; then
+        echo "Milestone is \"$CI_MERGE_REQUEST_MILESTONE\", good."
+        exit 0
+      fi
+      echo
+      echo "=========================================================================="
+      echo " This merge request has no milestone."
+      echo
+      echo " Set the milestone of the release this change is meant for in the sidebar"
+      echo " of the merge request."
+      echo
+      echo " Setting the milestone does not start a new pipeline. Retry this job"
+      echo " afterwards."
+      echo "=========================================================================="
+      echo
+      exit 1
+
 drbd-utils-tests:
   stage: test
   rules:
