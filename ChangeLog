@@ -5,6 +5,9 @@ Latest:
 
 Unreleased
 -----------
+
+9.36.2
+-----------
  * drbdmeta: fix apply-al setting the bits past the end of the device
    in the last bitmap word of each slot; DRBD counted them as out of
    sync, and the SyncSource kept a standing out-of-sync count
