@@ -26,6 +26,10 @@ ifneq (,$(filter coverage,$(DEB_BUILD_OPTIONS)))
 configure_with += --enable-coverage=package
 endif
 
+ifneq (,$(filter nodrbdmon,$(DEB_BUILD_OPTIONS)))
+configure_with += --without-drbdmon
+endif
+
 override_dh_auto_configure:
 	./configure $(configure_with)
 
